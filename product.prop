@@ -20,26 +20,49 @@ persist.sys.camera_multikill_support=1
 # Storage
 persist.sys.fuse.passthrough.enable=true
 
-# Display & Backlight
+# Display, SurfaceFlinger, HWUI & Game Frame Rate
 # Stock Unisoc/Transsion ILights (combined@1.0-service) expects alpha=0 + 12-bit 0..4095
 # for TD4160/FT8057s panels (sprd,max-level=4095). Standard AOSP alpha=0xFF caps at 255.
 ro.lights.sprd_12bit_backlight=true
-ro.surface_flinger.set_idle_timer_ms=1200
-ro.surface_flinger.set_touch_timer_ms=200
+ro.surface_flinger.set_idle_timer_ms=1100
+ro.surface_flinger.set_touch_timer_ms=350
 ro.surface_flinger.enable_frame_rate_override=true
 debug.sf.enable_adpf_cpu_hint=true
+debug.adpf.use_report_actual_duration=true
+debug.sf.predict_hwc_composition_strategy=1
+debug.graphics.game_default_frame_rate.disabled=true
+ro.hwui.render_ahead=0
+debug.hwui.skia_atrace_enabled=false
+renderthread.skia.reduceopstasksplitting=true
 
-# PulseCore v0.8.0 closed-loop ROM bridge (syncs Battery Saver / GameSpace / standby)
+# PulseCore v1.0.0 ("Exceed All Limits") closed-loop ROM bridge
 ro.pulsecore.bridge=true
+ro.pulsecore.bridge.version=2
 persist.sys.pulsecore.auto_profile=true
 persist.sys.pulsecore.profile=smooth
+persist.sys.pulsecore.cpugov=pulsegov
+persist.sys.pulsecore.gpugov=pulsegpu
+persist.sys.pulsecore.game_perf_profile=ultra
 
 # Disable Qualcomm ProcessFreezerManager on Linux 5.4 to prevent binder-freeze
 # callback storms ("Can't deliver broadcast" kills); PulseCore LaunchPulse +
-# BinderPulse + CASS handle launch prioritization in kernel without freezing apps.
+# BinderPulse + CASS Turbo handle launch prioritization in kernel cleanly.
 persist.sys.process_freezer_manager=false
 
-# ART dex2oat big.LITTLE CPU pinning (keep 2x Cortex-A75 cores 6-7 free for UI)
+# Official Android USAP (Unspecialized App Process) Zygote pool for faster cold launches
+dalvik.vm.usap_pool_enabled=true
+dalvik.vm.usap_pool_size_max=3
+dalvik.vm.usap_pool_size_min=1
+dalvik.vm.usap_refill_threshold=1
+
+# Official ART Baseline Profile / JIT profile & MADV_WILLNEED prefetching
+dalvik.vm.usejitprofiles=true
+dalvik.vm.profilebootclasspath=true
+dalvik.vm.madvise.vdexfile.size=104857600
+dalvik.vm.madvise.odexfile.size=104857600
+dalvik.vm.madvise.artfile.size=4294967295
+
+# ART dex2oat big.LITTLE CPU pinning (keep 2x Cortex-A75 cores 6-7 free for UI & games)
 dalvik.vm.boot-dex2oat-threads=6
 dalvik.vm.dex2oat-threads=4
 dalvik.vm.dex2oat-cpu-set=0,1,2,3,4,5

@@ -1,26 +1,3 @@
-From 85407558a7e3aad48ca6c881fc4e44982ffea7c1 Mon Sep 17 00:00:00 2001
-From: Jeus Dugay <duhayjeus09@gmail.com>
-Date: Sat, 28 Nov 2026 05:34:25 +0000
-Subject: [PATCH] services: add PulseCoreBridge and guard ProcessFreezerManager
- behind sysprop
-
-- PulseCoreBridge: closed-loop ROM-to-PulseCore v0.8.0 profile sync
-  (ro.pulsecore.bridge=true, opt-out persist.sys.pulsecore.auto_profile=false).
-  Coordinates Battery Saver -> battery, GameSpace (ax_gaming_mode_active) ->
-  gaming, unplugged screen-off -> battery (preserving full charging when
-  plugged in), and interactive -> persist.sys.pulsecore.profile (default smooth).
-- ProcessFreezerManager: gate behind persist.sys.process_freezer_manager
-  (default true) and null-check init() in ActivityManagerService so Linux 5.4
-  devices using PulseCore LaunchPulse/BinderPulse can avoid binder-freeze
-  callback storms.
----
- .../server/am/ActivityManagerService.java     |   5 +-
- .../server/am/ProcessFreezerManager.java      |   4 +-
- .../server/power/PowerManagerService.java     |   1 +
- .../android/server/power/PulseCoreBridge.java | 208 ++++++++++++++++++
- 4 files changed, 216 insertions(+), 2 deletions(-)
- create mode 100644 services/core/java/com/android/server/power/PulseCoreBridge.java
-
 diff --git a/services/core/java/com/android/server/am/ActivityManagerService.java b/services/core/java/com/android/server/am/ActivityManagerService.java
 index 39636e28d8c0..8627aacc789c 100644
 --- a/services/core/java/com/android/server/am/ActivityManagerService.java
@@ -60,7 +37,7 @@ index edaca083f0a2..e3a0039fbf37 100644
      public static ProcessFreezerManager getInstance() {
          if (!mUseFreezerManager) {
 diff --git a/services/core/java/com/android/server/power/PowerManagerService.java b/services/core/java/com/android/server/power/PowerManagerService.java
-index a76aeb65e1d4..14a3809f485e 100644
+index a76aeb65e1d4..e9c6b9261387 100644
 --- a/services/core/java/com/android/server/power/PowerManagerService.java
 +++ b/services/core/java/com/android/server/power/PowerManagerService.java
 @@ -1459,6 +1459,7 @@ public final class PowerManagerService extends SystemService
@@ -71,12 +48,20 @@ index a76aeb65e1d4..14a3809f485e 100644
          }
      }
  
+@@ -5039,6 +5040,7 @@ public final class PowerManagerService extends SystemService
+                 && mBatterySaverStateMachine.getBatterySaverController().isLaunchBoostDisabled()) {
+             return false;
+         }
++        PulseCoreBridge.onPowerModeChanged(mode, enabled);
+         return mNativeWrapper.nativeSetPowerMode(mode, enabled);
+     }
+ 
 diff --git a/services/core/java/com/android/server/power/PulseCoreBridge.java b/services/core/java/com/android/server/power/PulseCoreBridge.java
 new file mode 100644
-index 000000000000..79a4700e2621
+index 000000000000..1e366c448bc6
 --- /dev/null
 +++ b/services/core/java/com/android/server/power/PulseCoreBridge.java
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,286 @@
 +/*
 + * Copyright (C) 2026 The Lunaris-AOSP Project
 + *
@@ -101,6 +86,7 @@ index 000000000000..79a4700e2621
 +import android.content.Intent;
 +import android.content.IntentFilter;
 +import android.database.ContentObserver;
++import android.hardware.power.Mode;
 +import android.os.BatteryManager;
 +import android.os.Handler;
 +import android.os.PowerManager;
@@ -117,23 +103,36 @@ index 000000000000..79a4700e2621
 +import java.nio.charset.StandardCharsets;
 +
 +/**
-+ * Closed-loop ROM-to-PulseCore kernel profile bridge.
++ * Closed-loop ROM-to-PulseCore v1.0.0 ("Exceed All Limits") kernel bridge.
 + *
-+ * Automatically coordinates Android Battery Saver, GameSpace sessions, and
-+ * screen-off unplugged standby with /sys/kernel/pulsecore/profile while
-+ * respecting the user's preferred base profile (persist.sys.pulsecore.profile)
-+ * and runtime opt-out (persist.sys.pulsecore.auto_profile=false).
++ * Coordinates:
++ *  - Android Battery Saver -> "battery"
++ *  - Official Android GameManagerService Mode.GAME_LOADING -> "ultra"
++ *  - GameSpace / Mode.GAME + Performance Mode -> "ultra" (configurable)
++ *  - GameSpace / Mode.GAME standard -> "gaming"
++ *  - GameSpace "Bypass charging" toggle -> /sys/kernel/pulsecore/thermflow/bypass
++ *  - Lunaris Performance Mode (persist.sys.power_mode_perf=1) -> "ultra"
++ *  - Screen-off unplugged standby -> "battery" (plugged in preserves base profile)
++ *  - Normal interactive -> persist.sys.pulsecore.profile (default "smooth")
++ *
++ * Respects runtime opt-out (persist.sys.pulsecore.auto_profile=false) and never
++ * clobbers manual PulseCore WebUI profile overrides while ROM state is unchanged.
 + */
 +final class PulseCoreBridge {
 +    private static final String TAG = "PulseCoreBridge";
 +    private static final String PROFILE_NODE = "/sys/kernel/pulsecore/profile";
++    private static final String BYPASS_NODE = "/sys/kernel/pulsecore/thermflow/bypass";
 +    private static final String PROP_BRIDGE = "ro.pulsecore.bridge";
 +    private static final String PROP_AUTO = "persist.sys.pulsecore.auto_profile";
 +    private static final String PROP_BASE_PROFILE = "persist.sys.pulsecore.profile";
++    private static final String PROP_GAME_PERF_PROFILE = "persist.sys.pulsecore.game_perf_profile";
 +    private static final String SETTING_GAMING_ACTIVE = "ax_gaming_mode_active";
++    private static final String SETTING_PERF_MODE = "persist.sys.power_mode_perf";
++    private static final String SETTING_BYPASS_CHARGE = "bypass_charge_enabled";
 +    private static final String DEFAULT_BASE_PROFILE = "smooth";
++    private static final String DEFAULT_GAME_PERF_PROFILE = "ultra";
 +
-+    private static PulseCoreBridge sInstance;
++    private static volatile PulseCoreBridge sInstance;
 +
 +    private final Context mContext;
 +    private final Handler mHandler;
@@ -143,6 +142,11 @@ index 000000000000..79a4700e2621
 +    private boolean mPluggedIn = false;
 +    private boolean mPowerSave = false;
 +    private boolean mGamingActive = false;
++    private boolean mPowerModeGame = false;
++    private boolean mGameLoading = false;
++    private boolean mPerfMode = false;
++    private boolean mBypassChargePref = false;
++    private boolean mBypassDriven = false;
 +    private String mLastApplied = null;
 +
 +    static void start(Context context) {
@@ -161,6 +165,28 @@ index 000000000000..79a4700e2621
 +        }
 +    }
 +
++    /**
++     * Called directly from PowerManagerService.setPowerModeInternal() for
++     * sub-millisecond Game Mode & Game Loading Intervention coordination.
++     */
++    static void onPowerModeChanged(int mode, boolean enabled) {
++        if (mode != Mode.GAME && mode != Mode.GAME_LOADING) {
++            return;
++        }
++        final PulseCoreBridge inst = sInstance;
++        if (inst == null) {
++            return;
++        }
++        inst.mHandler.post(() -> {
++            if (mode == Mode.GAME) {
++                inst.mPowerModeGame = enabled;
++            } else if (mode == Mode.GAME_LOADING) {
++                inst.mGameLoading = enabled;
++            }
++            inst.syncStateLocked();
++        });
++    }
++
 +    private PulseCoreBridge(Context context) {
 +        mContext = context;
 +        mHandler = BackgroundThread.getHandler();
@@ -173,7 +199,7 @@ index 000000000000..79a4700e2621
 +                mScreenOn = mPowerManager.isInteractive();
 +                mPowerSave = mPowerManager.isPowerSaveMode();
 +            }
-+            updateGamingState();
++            refreshSettings();
 +
 +            final IntentFilter filter = new IntentFilter();
 +            filter.addAction(Intent.ACTION_SCREEN_ON);
@@ -204,7 +230,7 @@ index 000000000000..79a4700e2621
 +                        default:
 +                            return;
 +                    }
-+                    syncProfileLocked();
++                    syncStateLocked();
 +                }
 +            }, filter, null, mHandler);
 +
@@ -213,55 +239,92 @@ index 000000000000..79a4700e2621
 +            }
 +
 +            final ContentResolver resolver = mContext.getContentResolver();
++            final ContentObserver observer = new ContentObserver(mHandler) {
++                @Override
++                public void onChange(boolean selfChange) {
++                    refreshSettings();
++                    syncStateLocked();
++                }
++            };
 +            resolver.registerContentObserver(
 +                    Settings.Secure.getUriFor(SETTING_GAMING_ACTIVE),
-+                    false,
-+                    new ContentObserver(mHandler) {
-+                        @Override
-+                        public void onChange(boolean selfChange) {
-+                            updateGamingState();
-+                            syncProfileLocked();
-+                        }
-+                    },
-+                    UserHandle.USER_ALL);
++                    false, observer, UserHandle.USER_ALL);
++            resolver.registerContentObserver(
++                    Settings.System.getUriFor(SETTING_PERF_MODE),
++                    false, observer, UserHandle.USER_ALL);
++            resolver.registerContentObserver(
++                    Settings.System.getUriFor(SETTING_BYPASS_CHARGE),
++                    false, observer, UserHandle.USER_ALL);
 +
-+            syncProfileLocked();
-+            Slog.i(TAG, "Started (base=" + getBaseProfile() + ")");
++            syncStateLocked();
++            Slog.i(TAG, "Started v2 (base=" + getBaseProfile()
++                    + ", gamePerf=" + getGamePerfProfile() + ")");
 +        });
 +    }
 +
-+    private void updateGamingState() {
++    private void refreshSettings() {
++        final ContentResolver cr = mContext.getContentResolver();
 +        mGamingActive = Settings.Secure.getIntForUser(
-+                mContext.getContentResolver(),
-+                SETTING_GAMING_ACTIVE, 0, UserHandle.USER_CURRENT) == 1;
++                cr, SETTING_GAMING_ACTIVE, 0, UserHandle.USER_CURRENT) == 1;
++        mPerfMode = Settings.System.getIntForUser(
++                cr, SETTING_PERF_MODE, 0, UserHandle.USER_CURRENT) == 1;
++        mBypassChargePref = Settings.System.getIntForUser(
++                cr, SETTING_BYPASS_CHARGE, 0, UserHandle.USER_CURRENT) == 1;
 +    }
 +
-+    private static String getBaseProfile() {
-+        final String p = SystemProperties.get(PROP_BASE_PROFILE, DEFAULT_BASE_PROFILE).trim();
-+        switch (p) {
++    private static String sanitizeProfile(String p, String fallback) {
++        if (p == null) return fallback;
++        switch (p.trim()) {
 +            case "balanced":
 +            case "battery":
 +            case "smooth":
 +            case "bypass":
 +            case "gaming":
-+                return p;
++            case "ultra":
++                return p.trim();
 +            default:
-+                return DEFAULT_BASE_PROFILE;
++                return fallback;
 +        }
 +    }
 +
-+    private void syncProfileLocked() {
++    private static String getBaseProfile() {
++        return sanitizeProfile(
++                SystemProperties.get(PROP_BASE_PROFILE, DEFAULT_BASE_PROFILE),
++                DEFAULT_BASE_PROFILE);
++    }
++
++    private static String getGamePerfProfile() {
++        return sanitizeProfile(
++                SystemProperties.get(PROP_GAME_PERF_PROFILE, DEFAULT_GAME_PERF_PROFILE),
++                DEFAULT_GAME_PERF_PROFILE);
++    }
++
++    private void syncStateLocked() {
 +        if (!SystemProperties.getBoolean(PROP_AUTO, true)) {
 +            return;
 +        }
++        final boolean inGame = mScreenOn && (mGamingActive || mPowerModeGame);
++
++        // Sync GameSpace "Bypass charging" toggle directly to PulseCore ThermFlow HW bypass.
++        final boolean wantBypass = inGame && mBypassChargePref;
++        if (wantBypass != mBypassDriven) {
++            if (writeNode(BYPASS_NODE, wantBypass ? "1" : "0")) {
++                mBypassDriven = wantBypass;
++            }
++        }
++
 +        final String target;
 +        if (mPowerSave) {
 +            target = "battery";
-+        } else if (mScreenOn && mGamingActive) {
-+            target = "gaming";
++        } else if (mScreenOn && mGameLoading) {
++            target = getGamePerfProfile();
++        } else if (inGame) {
++            target = mPerfMode ? getGamePerfProfile() : "gaming";
++        } else if (mScreenOn && mPerfMode) {
++            target = getGamePerfProfile();
 +        } else if (!mScreenOn && !mPluggedIn) {
 +            // Unplugged screen-off standby: drop to battery profile.
-+            // While plugged in + screen off, keep base profile so 80% cap isn't forced.
++            // While plugged in + screen off, keep base profile so overnight charging reaches 100%.
 +            target = "battery";
 +        } else {
 +            target = getBaseProfile();
@@ -270,21 +333,18 @@ index 000000000000..79a4700e2621
 +        if (target.equals(mLastApplied)) {
 +            return;
 +        }
-+        if (writeProfile(target)) {
++        if (writeNode(PROFILE_NODE, target)) {
 +            mLastApplied = target;
 +        }
 +    }
 +
-+    private static boolean writeProfile(String profile) {
-+        try (FileOutputStream fos = new FileOutputStream(PROFILE_NODE)) {
-+            fos.write((profile + "\n").getBytes(StandardCharsets.UTF_8));
++    private static boolean writeNode(String path, String value) {
++        try (FileOutputStream fos = new FileOutputStream(path)) {
++            fos.write((value + "\n").getBytes(StandardCharsets.UTF_8));
 +            return true;
 +        } catch (IOException e) {
-+            Slog.w(TAG, "Failed to set PulseCore profile '" + profile + "': " + e.getMessage());
++            Slog.w(TAG, "Failed to write '" + value + "' to " + path + ": " + e.getMessage());
 +            return false;
 +        }
 +    }
 +}
--- 
-2.43.0
-

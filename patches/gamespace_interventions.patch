@@ -1,0 +1,51 @@
+diff --git a/app/src/main/java/io/chaldeaprjkt/gamespace/data/GameConfig.kt b/app/src/main/java/io/chaldeaprjkt/gamespace/data/GameConfig.kt
+index 2d058dc..55650a6 100644
+--- a/app/src/main/java/io/chaldeaprjkt/gamespace/data/GameConfig.kt
++++ b/app/src/main/java/io/chaldeaprjkt/gamespace/data/GameConfig.kt
+@@ -16,16 +16,30 @@
+ package io.chaldeaprjkt.gamespace.data
+ 
+ import android.app.GameManager
++import java.util.Locale
+ 
+ /**
+- * data class for setting up the Game Mode API Intervention
++ * Official Android Game Mode API Intervention descriptor.
++ *
++ * Performance mode preserves native resolution (1.0), unlocks 90fps, and enables
++ * Android's GAME_LOADING intervention (loadingBoost) so PowerHAL + PulseCore
++ * boost CPU/DDR during scene loads. Battery mode applies crisp 0.85 downscaling
++ * with a 60fps cap for sustained cool sessions.
+  */
+-data class GameConfig(val mode: Int, val downscaleFactor: Float, val useAngle: Boolean = false) {
++data class GameConfig(
++    val mode: Int,
++    val downscaleFactor: Float,
++    val useAngle: Boolean = false,
++    val fps: Int = 0,
++    val loadingBoost: Int = -1
++) {
+     override fun toString(): String =
+-        hashMapOf<String, Any>().apply {
++        linkedMapOf<String, Any>().apply {
+             put("mode", mode)
+-            put("downscaleFactor", "%.1f".format(downscaleFactor))
+-            // intentionally optional as game may already using it by default
++            put("downscaleFactor", "%.2f".format(Locale.US, downscaleFactor))
++            if (fps > 0) put("fps", fps)
++            if (loadingBoost >= 0) put("loadingBoost", loadingBoost)
++            // intentionally optional as game may already use it by default
+             if (useAngle) put("useAngle", true)
+         }.map { (k, v) -> "$k=$v" }.joinToString(",")
+ 
+@@ -37,8 +51,8 @@ data class GameConfig(val mode: Int, val downscaleFactor: Float, val useAngle: B
+         var useAngle = false
+ 
+         fun build() = listOf(
+-            GameConfig(GameManager.GAME_MODE_PERFORMANCE, .7f, useAngle),
+-            GameConfig(GameManager.GAME_MODE_BATTERY, .8f, useAngle)
++            GameConfig(GameManager.GAME_MODE_PERFORMANCE, 1.0f, useAngle, fps = 90, loadingBoost = 999999999),
++            GameConfig(GameManager.GAME_MODE_BATTERY, 0.85f, useAngle, fps = 60, loadingBoost = 0)
+         )
+     }
+ }
