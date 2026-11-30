@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: The LineageOS Project
 # SPDX-License-Identifier: Apache-2.0
 #
-# Runtime performance, storage, memory, scheduler, network, Mali-G57 Valhall pool/DVFS,
-# and PulseCore v1.0.0 ("Smoother Than Ever" v2.0) sync for Infinix Smart 8 (X6525 / ums9230).
+# Runtime performance, gaming, storage (ADIOS eMMC 5.1), memory (Le9uo/MGLRU/ZRAM),
+# 90Hz BORE/CASS scheduler, Mali-G57 Valhall pool/DVFS, network, and PulseCore v1.1.0
+# ("Smoother Than Ever: Game Edition" v2.1) sync for Infinix Smart 8 (X6525 / ums9230).
 
 on post-fs-data
     # Override stock Android 13 Go tiny Dalvik heap set by vendor init.md.rc on early-init
@@ -24,7 +25,7 @@ on boot
     stop yloglite
     stop tranlog
 
-    # Grant system_server access to PulseCore v1.0.0 profile, thermflow, render_sprint,
+    # Grant system_server access to PulseCore profile, thermflow, render_sprint,
     # and cache_anchor nodes.
     chown system system /sys/kernel/pulsecore/profile
     chown system system /sys/kernel/pulsecore/enabled
@@ -50,7 +51,7 @@ on property:persist.sys.pulsecore.gpugov=*
     write /sys/class/devfreq/23100000.gpu/governor ${persist.sys.pulsecore.gpugov}
 
 on property:sys.boot_completed=1
-    # Re-ensure PulseCore v1.0.0 permissions after late_initcall completes and apply base profile.
+    # Re-ensure PulseCore permissions after late_initcall completes and apply base profile.
     chown system system /sys/kernel/pulsecore/profile
     chown system system /sys/kernel/pulsecore/enabled
     chown system system /sys/kernel/pulsecore/thermflow/bypass
@@ -66,28 +67,24 @@ on property:sys.boot_completed=1
     write /sys/kernel/pulsecore/enabled 1
     write /sys/kernel/pulsecore/profile ${persist.sys.pulsecore.profile:-smooth}
 
-    # Activate PulseCore v1.0.0 custom closed-loop governors (PulseGov CPU + PulseGPU).
-    # Falls back cleanly to schedutil / simple_ondemand if booted on a non-v1.0.0 kernel.
-    write /sys/devices/system/cpu/cpufreq/policy0/scaling_governor schedutil
-    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/freq_margin 30
-    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us 10000
-    write /sys/devices/system/cpu/cpufreq/policy6/scaling_governor schedutil
-    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 30
-    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/rate_limit_us 10000
+    # Release sprd-cpufreq-v2 boot boost immediately so PulseGov owns scaling without post-boot heat.
+    write /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq 1404000
+    write /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq 1612000
+    write /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq 1404000
+    write /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq 1612000
+
+    # Activate PulseCore custom closed-loop governors (PulseGov CPU + PulseGPU).
     write /sys/devices/system/cpu/cpufreq/policy0/scaling_governor ${persist.sys.pulsecore.cpugov:-pulsegov}
     write /sys/devices/system/cpu/cpufreq/policy6/scaling_governor ${persist.sys.pulsecore.cpugov:-pulsegov}
     # Only touch GPU devfreq (never Unisoc DDR/DPU/VSP/GSP DVFS).
     write /sys/class/devfreq/23100000.gpu/governor ${persist.sys.pulsecore.gpugov:-pulsegpu}
+    write /sys/class/devfreq/23100000.gpu/polling_interval 20
 
-    # Mali-G57 Valhall r40p0 ("Smoother Than Ever" v2.0):
-    # 1. Cut DVFS sampling period from 100ms (9 frames @ 90Hz) -> 20ms (~1.8 frames) so PulseGPU
-    #    FrameLead/FrameLock reacts 5x faster to UI flings and shader bursts.
-    # 2. Two-tier GPU page pool funnel: cap private per-app context pools at 8MB (2048 pages, down
-    #    from stock 64MB/app!) so freed GPU pages spill into the 32MB (8192 pages) shared device
-    #    pool for instant next-app surface launches instead of starving MemFree & stalling vzalloc.
+    # Mali-G57 Valhall r40p0 Two-Tier Pool Funnel + 20ms DVFS + Local Priority JS:
     write /sys/class/devfreq/23100000.gpu/device/dvfs_period 20
     write /sys/class/devfreq/23100000.gpu/device/mempool/max_size 8192
     write /sys/class/devfreq/23100000.gpu/device/mempool/ctx_default_max_size 2048
+    write /sys/class/devfreq/23100000.gpu/device/js_ctx_scheduling_mode 1
 
     # Re-ensure dead XOS / debug daemons stay stopped after late class_start.
     stop turbopower
@@ -97,29 +94,36 @@ on property:sys.boot_completed=1
     stop yloglite
     stop tranlog
 
-    # Silence synchronous 115200-baud ttyS1 UART console flushes (87us/byte micro-stutters)
-    # while keeping /dev/console valid for init and pstore/ramoops active for kernel panics.
-    write /proc/sys/kernel/printk "0 4 1 4"
-    write /proc/sys/kernel/printk_devkmsg off
+    # Silence console UART prints (keeps /dev/kmsg & pstore intact).
+    write /proc/sys/kernel/printk "1 4 1 4"
 
-    # Scheduler cpuset / uclamp containment (keep 2x Cortex-A75 cores 6-7 clean for top-app/games).
+    # Scheduler cpuset, uclamp & blkio I/O containment (protect 2x Cortex-A75 cores 6-7 & foreground I/O).
     write /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
     write /dev/cpuset/background/cpus 0-3
     write /dev/cpuset/system-background/cpus 0-3
     write /dev/cpuset/restricted/cpus 0-3
     write /dev/cpuset/foreground/cpus 0-5
     write /dev/cpuset/top-app/cpus 0-7
+    write /dev/blkio/foreground/blkio.weight 1000
+    write /dev/blkio/background/blkio.weight 100
 
-    # Linux 5.4 scheduler precision: cut per-switch debug stats, disable tty autogroup
-    # and cross-cluster timer migration.
+    # Linux 5.4 BORE/CASS/CFS 90Hz frame-pacing precision:
+    # - Disable EAS mid-tick migration conflict with CASS (sched_energy_aware=0).
+    # - Cut 8-core 4x LOG-inflated 24ms CFS slice -> 8ms (1ms min_gran, 1.5ms wakeup_gran).
+    # - Lower RT default uclamp 1024 -> 192 so un-clamped RT helpers don't peg max OPP.
     write /proc/sys/kernel/sched_schedstats 0
     write /proc/sys/kernel/sched_autogroup_enabled 0
     write /proc/sys/kernel/timer_migration 0
+    write /proc/sys/kernel/sched_energy_aware 0
+    write /proc/sys/kernel/sched_tunable_scaling 0
+    write /proc/sys/kernel/sched_latency_ns 8000000
+    write /proc/sys/kernel/sched_min_granularity_ns 1000000
+    write /proc/sys/kernel/sched_wakeup_granularity_ns 1500000
+    write /proc/sys/kernel/sched_util_clamp_min_rt_default 192
 
-    # VM tuning synced 1:1 with PulseCore v1.0.0 (MemPulse 4GB tier, SwapFlow,
-    # WriteFlow, SlabShield, CompactGuard) and ~3.85 GB lz4kd ZRAM.
-    # Zero watermark_boost_factor & compaction_proactiveness prevent premature kswapd0
-    # storms during gaming; stat_interval=15 eliminates 1s all-CPU counter jitter.
+    # Gaming-ready VM & ZRAM (Le9uo + MGLRU + kcompressd + zero atomic double-compress):
+    # - Lower clean_low_kbytes 384MB -> 128MB (64MB in game) so 2GB 3D games keep anon textures in RAM.
+    # - Disable zram_recomp_immediate (0) and enable kcompressd (1) for non-stalling swap-out.
     write /proc/sys/vm/page-cluster 0
     write /proc/sys/vm/swappiness 130
     write /proc/sys/vm/direct_swappiness 100
@@ -128,28 +132,31 @@ on property:sys.boot_completed=1
     write /proc/sys/vm/dirty_background_ratio 5
     write /proc/sys/vm/dirty_writeback_centisecs 300
     write /proc/sys/vm/dirty_expire_centisecs 1500
-    # 16MB atomic reserve + 1.0% (~38MB) kswapd cushion prevents Mali kbase_alloc_create
-    # direct-reclaim stalls (436ms+ / pressure=1024 hangs) when switching heavy apps.
     write /proc/sys/vm/min_free_kbytes 16384
     write /proc/sys/vm/watermark_scale_factor 100
     write /proc/sys/vm/watermark_boost_factor 0
     write /proc/sys/vm/compaction_proactiveness 0
     write /proc/sys/vm/stat_interval 15
+    write /proc/sys/vm/clean_low_kbytes 131072
+    write /proc/sys/vm/clean_min_kbytes 65536
+    write /proc/sys/vm/zram_recomp_immediate 0
+    write /proc/sys/vm/kcompressd 1
     write /sys/kernel/mm/lru_gen/enabled y
     write /sys/kernel/pulsecore/mempulse/mglru_min_ttl_ms 1000
     write /sys/kernel/pulsecore/mempulse/touch_ttl_boost_ms 250
-    write /proc/sys/vm/kcompressd 0
-    # Disable legacy 2015 vmpressure process_reclaim (fights MGLRU/MemPulse under mmap_lock)
-    # and Unisoc emem dmesg task-walk dumps during kills.
     write /sys/module/process_reclaim/parameters/enable_process_reclaim 0
     write /sys/module/emem/parameters/enable 0
 
-    # eMMC + ADIOS I/O queue tuning (aligned with 256K readahead & IOFlow).
+    # Half-duplex eMMC 5.1 + ADIOS v3.3.0 gaming asset-streaming queue:
     write /sys/block/mmcblk0/queue/read_ahead_kb 256
     write /sys/block/mmcblk0/queue/nr_requests 128
     write /sys/block/mmcblk0/queue/add_random 0
     write /sys/block/mmcblk0/queue/rq_affinity 2
     write /sys/block/mmcblk0/queue/iostats 0
+    write /sys/block/mmcblk0/queue/iosched/batch_limit_write 16
+    write /sys/block/mmcblk0/queue/iosched/lat_target_read 1000000
+    write /sys/block/mmcblk0/queue/iosched/global_latency_window 8000000
+    write /sys/block/mmcblk0/queue/iosched/read_priority 12
 
     # Network stack: True FQ-paced Google BBRv3 + anti-bufferbloat gaming latency.
     write /proc/sys/net/core/default_qdisc fq

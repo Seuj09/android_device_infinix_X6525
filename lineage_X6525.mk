@@ -25,7 +25,8 @@ WITH_BCR := true
 TARGET_BOOT_ANIMATION_RES := 720
 TARGET_FACE_UNLOCK_SUPPORTED := true
 TARGET_ENABLE_BLUR := true
-TARGET_LOW_END_BLUR := true
+# Keep KawaseDualFilterV2 as safe boot default; KawaseDarkmoon is opt-in via lunaris-boost blur darkmoon
+TARGET_LOW_END_BLUR := false
 TARGET_SUPPORTED_REFRESH_RATES := 60,90
 USE_REALITY_ENGINE := true
 USE_ADVANCED_DISPLAY_COLOR := true

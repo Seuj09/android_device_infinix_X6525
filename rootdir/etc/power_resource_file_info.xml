@@ -3,10 +3,13 @@
  * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  *
- * PulseCore v1.0.0 synced Unisoc AIDL v3 PowerHAL resource definitions
+ * PulseCore v1.1.0 ("GameCore") synced Unisoc AIDL v3 PowerHAL resource definitions
  * for Infinix Smart 8 (X6525 / ums9230).
- * Adds conf_game (top-app latency_sensitive + uclamp.min=40 + shares=8192)
- * and boosts conf_launch (uclamp.min=65 + latency_sensitive=1 + shares=10240).
+ *
+ * Replaces dead schedutil/* entries (unused under PulseGov) with verified gaming
+ * resources (BORE penalty scale, eMMC readahead, Le9uo clean cache floors, Mali
+ * 16ms polling/dvfs_period/48MB game pool/local priority scheduling) with explicit
+ * def_value defaults so vendor.power-default auto-restores every knob on game exit.
 -->
 <resources>
     <file path="/sys/devices/system/cpu/cpufreq/policy0" file="scaling_min_freq" name="cluster0_freq_min">
@@ -75,30 +78,54 @@
         <attr name="clear_func"   value="common_clear" />
         <attr name="def_value"    value="0" />
     </file>
-    <file path="/sys/devices/system/cpu/cpufreq/policy0/schedutil/" file="freq_margin" name="cluster0_freq_margin">
-        <attr name="comp_func"    value="common_comp_ascend_order" />
+    <!-- GameCore automatic game-entry / game-exit resources (zero daemon) -->
+    <file path="/proc/sys/kernel" file="sched_burst_penalty_scale">
+        <attr name="comp_func"    value="common_comp_descend_order" />
         <attr name="set_func"     value="common_set" />
         <attr name="clear_func"   value="common_clear" />
+        <attr name="def_value"    value="1280" />
     </file>
-    <file path="/sys/devices/system/cpu/cpufreq/policy6/schedutil/" file="freq_margin" name="cluster1_freq_margin">
+    <file path="/sys/block/mmcblk0/queue" file="read_ahead_kb">
         <attr name="comp_func"    value="common_comp_ascend_order" />
         <attr name="set_func"     value="common_set" />
         <attr name="clear_func"   value="common_clear" />
+        <attr name="def_value"    value="256" />
     </file>
-    <file path="/proc/sys/vm" file="watermark_scale_factor">
-        <attr name="comp_func"    value="common_comp_ascend_order" />
+    <file path="/proc/sys/vm" file="clean_low_kbytes">
+        <attr name="comp_func"    value="common_comp_descend_order" />
         <attr name="set_func"     value="common_set" />
         <attr name="clear_func"   value="common_clear" />
+        <attr name="def_value"    value="131072" />
     </file>
-    <file path="/sys/devices/system/cpu/cpufreq/policy0/schedutil/" file="rate_limit_us" name="cluster0_rate_limit_us">
-        <attr name="comp_func"    value="common_comp_ascend_order" />
+    <file path="/proc/sys/vm" file="clean_min_kbytes">
+        <attr name="comp_func"    value="common_comp_descend_order" />
         <attr name="set_func"     value="common_set" />
         <attr name="clear_func"   value="common_clear" />
+        <attr name="def_value"    value="65536" />
     </file>
-    <file path="/sys/devices/system/cpu/cpufreq/policy6/schedutil/" file="rate_limit_us" name="cluster1_rate_limit_us">
+    <file path="/sys/class/devfreq/23100000.gpu" file="polling_interval">
+        <attr name="comp_func"    value="common_comp_descend_order" />
+        <attr name="set_func"     value="common_set" />
+        <attr name="clear_func"   value="common_clear" />
+        <attr name="def_value"    value="20" />
+    </file>
+    <file path="/sys/class/devfreq/23100000.gpu/device" file="dvfs_period">
+        <attr name="comp_func"    value="common_comp_descend_order" />
+        <attr name="set_func"     value="common_set" />
+        <attr name="clear_func"   value="common_clear" />
+        <attr name="def_value"    value="20" />
+    </file>
+    <file path="/sys/class/devfreq/23100000.gpu/device/mempool" file="max_size">
         <attr name="comp_func"    value="common_comp_ascend_order" />
         <attr name="set_func"     value="common_set" />
         <attr name="clear_func"   value="common_clear" />
+        <attr name="def_value"    value="8192" />
+    </file>
+    <file path="/sys/class/devfreq/23100000.gpu/device" file="js_ctx_scheduling_mode">
+        <attr name="comp_func"    value="common_comp_ascend_order" />
+        <attr name="set_func"     value="common_set" />
+        <attr name="clear_func"   value="common_clear" />
+        <attr name="def_value"    value="0" />
     </file>
     <file path="subsys" file="uclamp" name="uclamp">
         <attr name="comp_func"    value="common_subsys_comp" />
@@ -183,7 +210,8 @@
             <set path="/dev/cpuctl/top-app" file="cpu.uclamp.min" value="40" />
             <set path="/dev/cpuctl/top-app" file="cpu.uclamp.max" value="100" />
             <set path="/dev/cpuctl/top-app" file="cpu.shares" value="8192" />
-            <set path="/dev/cpuctl/background" file="cpu.uclamp.max" value="35" />
+            <set path="/dev/cpuctl/background" file="cpu.uclamp.max" value="20" />
+            <set path="/dev/cpuctl/system-background" file="cpu.uclamp.max" value="35" />
         </conf>
         <conf name="conf_launch">
             <set path="/dev/cpuctl/top-app" file="cpu.uclamp.latency_sensitive" value="1" />

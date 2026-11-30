@@ -131,6 +131,10 @@ def main():
         if os.path.isfile(ram_rc_src):
             shutil.copy2(ram_rc_src, os.path.join(root, "etc/init/hw/init.ram.gms.rc"))
             os.chmod(os.path.join(root, "etc/init/hw/init.ram.gms.rc"), 0o644)
+        tp_src = os.path.join(top, "device/infinix/X6525/rootdir/etc/task_profiles.json")
+        if os.path.isfile(tp_src):
+            shutil.copy2(tp_src, os.path.join(root, "etc/task_profiles.json"))
+            os.chmod(os.path.join(root, "etc/task_profiles.json"), 0o644)
 
         # Bundle ufs-sprd_qogirl6.ko in exact stock load order (proven in 30324dac), drop verbose -s flag
         if os.path.isfile(ufs_ko):

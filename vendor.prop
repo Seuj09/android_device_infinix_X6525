@@ -34,7 +34,8 @@ persist.audio.bigvolume.enabled=true
 persist.audio.bigvolume.switch=false
 persist.vendor.audio.hifi_enabled=false
 ro.audio.offload_wakelock=false
-ro.af.client_heap_size_kbyte=2049
+# Raised from stock Android 13 Go 2049 -> 4096 KB so multi-track FMOD/AAudio game FAST audio never starves
+ro.af.client_heap_size_kbyte=4096
 
 # ---- Bluetooth -------------------------------------------------------------
 ro.bluetooth.a2dp_offload.supported=false
@@ -69,7 +70,6 @@ ro.vendor.dts.cfgpath=/vendor/etc/dts/
 ro.vendor.dts.licensepath=/vendor/etc/dts/
 ro.vendor.gpu.boost=1
 debug.renderengine.backend=skiaglthreaded
-debug.renderengine.blur_algorithm=kawase_darkmoon
 debug.sf.latch_unsignaled=1
 debug.sf.auto_latch_unsignaled=true
 debug.sf.enable_skip_rotation=1
@@ -264,7 +264,6 @@ ro.lmk.thrashing_limit=100
 ro.lmk.thrashing_limit_decay=10
 ro.lmk.thrashing_limit_critical=500
 persist.vendor.powerhint.hint.enable=true
-ro.vendor.native_version=lunaris
 ro.zram.mark_idle_delay_mins=30
 ro.zram.first_wb_delay_mins=60
 ro.zram.periodic_wb_delay_hours=12
