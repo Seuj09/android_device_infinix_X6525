@@ -31,9 +31,11 @@
     <integer name="config_defaultPeakRefreshRate">90</integer>
     <integer name="config_defaultRefreshRate">0</integer>
 
-    <!-- PinnerService: keep SystemUI and framework hot while staying lean for 3-4GB RAM -->
+    <!-- PinnerService: lock hot AOT framework/UI native code in RAM (~35MB) to prevent eMMC page-faults -->
     <string-array name="config_defaultPinnerServiceFiles" translatable="false">
-        <item>"/system/framework/framework.jar"</item>
+        <item>"/system/framework/arm64/boot-framework.oat"</item>
+        <item>"/system/lib64/libgui.so"</item>
+        <item>"/system/lib64/libhwui.so"</item>
         <item>"/system_ext/priv-app/SystemUI/SystemUI.apk"</item>
     </string-array>
     <integer name="config_pinnerHomePinBytes">33554432</integer>

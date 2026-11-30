@@ -122,11 +122,15 @@ def main():
                 shutil.copy2(src, dst)
                 os.chmod(dst, mode)
 
-        # Sync init.X6525.rc (${ro.bootmode:-normal}, watchdogd disabled, bootlog_meta clean)
+        # Sync init.X6525.rc and clean PulseCore-synced init.ram.gms.rc (use_dedup=0, lz4kd, process_reclaim=0, emem=0)
         rc_src = os.path.join(prop, "etc/init/hw/init.X6525.rc")
         if os.path.isfile(rc_src):
             shutil.copy2(rc_src, os.path.join(root, "etc/init/hw/init.X6525.rc"))
             os.chmod(os.path.join(root, "etc/init/hw/init.X6525.rc"), 0o644)
+        ram_rc_src = os.path.join(top, "device/infinix/X6525/rootdir/etc/init/hw/init.ram.gms.rc")
+        if os.path.isfile(ram_rc_src):
+            shutil.copy2(ram_rc_src, os.path.join(root, "etc/init/hw/init.ram.gms.rc"))
+            os.chmod(os.path.join(root, "etc/init/hw/init.ram.gms.rc"), 0o644)
 
         # Bundle ufs-sprd_qogirl6.ko in exact stock load order (proven in 30324dac), drop verbose -s flag
         if os.path.isfile(ufs_ko):
