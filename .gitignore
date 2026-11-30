@@ -4,3 +4,4 @@ prebuilts/dtb/*.dtb
 prebuilts/modules/
 prebuilts/recovery_modules/
 prebuilts/firmware/
+__pycache__/
