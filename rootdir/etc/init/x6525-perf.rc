@@ -97,11 +97,15 @@ on property:sys.boot_completed=1
     write /proc/sys/vm/dirty_background_ratio 5
     write /proc/sys/vm/dirty_writeback_centisecs 300
     write /proc/sys/vm/dirty_expire_centisecs 1500
-    write /proc/sys/vm/watermark_scale_factor 20
+    # 16MB atomic reserve + 1.0% (~38MB) kswapd cushion prevents Mali kbase_alloc_create
+    # direct-reclaim stalls (436ms+ / pressure=1024 hangs) when switching heavy apps.
+    write /proc/sys/vm/min_free_kbytes 16384
+    write /proc/sys/vm/watermark_scale_factor 100
     write /proc/sys/vm/watermark_boost_factor 0
     write /proc/sys/vm/compaction_proactiveness 0
     write /proc/sys/vm/stat_interval 15
     write /sys/kernel/mm/lru_gen/enabled y
+    write /sys/kernel/pulsecore/mempulse/mglru_min_ttl_ms 1000
     write /proc/sys/vm/kcompressd 0
 
     # eMMC + ADIOS I/O queue tuning (aligned with 256K readahead & IOFlow).
