@@ -27,8 +27,6 @@
         <scene name="game">
             <set path="/sys/class/devfreq/scene-frequency/sprd-governor" file="scene_boost_dfs" value="max" />
             <set path="subsys" file="uclamp" value="conf_game" />
-            <set path="/sys/devices/system/cpu/cpu6/cpuidle/state1" file="disable" value="1" />
-            <set path="/sys/devices/system/cpu/cpu7/cpuidle/state1" file="disable" value="1" />
         </scene>
         <scene name="game_loading">
             <set path="/sys/devices/system/cpu/cpufreq/policy0" file="scaling_min_freq" value="1612000" />

@@ -87,14 +87,6 @@ ro.surface_flinger.use_context_priority=true
 ro.surface_flinger.use_vr_flinger=false
 ro.surface_flinger.vsync_event_phase_offset_ns=1000000
 ro.surface_flinger.vsync_sf_event_phase_offset_ns=1000000
-# 90Hz (11.11ms period) VSync phase-offset tuning: eliminates stock 1-frame extra
-# pipeline delay (~7-11ms lower touch-to-display latency at 90Hz).
-debug.sf.high_fps_late_app_phase_offset_ns=1000000
-debug.sf.high_fps_late_sf_phase_offset_ns=4000000
-debug.sf.high_fps_early_phase_offset_ns=4500000
-debug.sf.high_fps_early_gl_phase_offset_ns=6000000
-debug.sf.high_fps_early_app_phase_offset_ns=1000000
-debug.sf.high_fps_early_gl_app_phase_offset_ns=1000000
 ro.vendor.display.sr=true
 ro.vendor.displayenhance=true
 ro.vendor.nightdisplay.enhance=true
@@ -268,17 +260,6 @@ ro.lmk.thrashing_limit=100
 ro.lmk.thrashing_limit_decay=10
 ro.lmk.thrashing_limit_critical=500
 persist.vendor.powerhint.hint.enable=true
-# Unisoc AIDL v3 PowerHAL ADPF (IPowerHintSession) PID + uclamp tuning
-# Verified from vendor.unisoc.hardware.power-service; coordinates with PulseGov.
-vendor.powerhal.adpf.uclamp=1
-vendor.powerhal.adpf.uclamp.boost_cap=1024
-vendor.powerhal.adpf.uclamp.granularity=16
-vendor.powerhal.adpf.rate=16666666
-vendor.powerhal.adpf.pid.p=2.0
-vendor.powerhal.adpf.pid.i=0.001
-vendor.powerhal.adpf.pid.d=500.0
-vendor.powerhal.adpf.pid.i_clamp=512
-vendor.powerhal.adpf.stale_timeout_factor=2.0
 ro.zram.mark_idle_delay_mins=30
 ro.zram.first_wb_delay_mins=60
 ro.zram.periodic_wb_delay_hours=12

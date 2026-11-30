@@ -80,11 +80,10 @@ on property:sys.boot_completed=1
     write /dev/cpuset/top-app/cpus 0-7
 
     # Linux 5.4 scheduler precision: cut per-switch debug stats, disable tty autogroup
-    # and cross-cluster timer migration, and cap RT default uclamp floor cleanly.
+    # and cross-cluster timer migration.
     write /proc/sys/kernel/sched_schedstats 0
     write /proc/sys/kernel/sched_autogroup_enabled 0
     write /proc/sys/kernel/timer_migration 0
-    write /proc/sys/kernel/sched_util_clamp_min_rt_default 640
 
     # VM tuning synced 1:1 with PulseCore v1.0.0 (MemPulse 4GB tier, SwapFlow,
     # WriteFlow, SlabShield, CompactGuard) and ~3.85 GB lz4kd ZRAM.

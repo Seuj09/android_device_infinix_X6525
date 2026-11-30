@@ -166,14 +166,11 @@
         <inode path="/dev/cpuctl/system-background" file="cpu.uclamp.max" name="system-background_max" />
         <inode path="/dev/cpuctl/camera-daemon" file="cpu.shares" name="camera-daemon_cpu_shares" />
         <conf name="conf_1">
-            <set path="/dev/cpuctl/top-app" file="cpu.uclamp.latency_sensitive" value="1" />
         </conf>
         <conf name="conf_2">
-            <set path="/dev/cpuctl/top-app" file="cpu.uclamp.latency_sensitive" value="1" />
             <set path="/dev/cpuctl/top-app" file="cpu.uclamp.min" value="30" />
         </conf>
         <conf name="conf_3">
-            <set path="/dev/cpuctl/top-app" file="cpu.uclamp.latency_sensitive" value="1" />
             <set path="/dev/cpuctl/top-app" file="cpu.uclamp.min" value="35" />
         </conf>
         <conf name="conf_4">

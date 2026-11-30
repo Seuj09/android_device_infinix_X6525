@@ -49,12 +49,6 @@ persist.sys.pulsecore.game_perf_profile=ultra
 # BinderPulse + CASS Turbo handle launch prioritization in kernel cleanly.
 persist.sys.process_freezer_manager=false
 
-# Official Android USAP (Unspecialized App Process) Zygote pool for faster cold launches
-dalvik.vm.usap_pool_enabled=true
-dalvik.vm.usap_pool_size_max=3
-dalvik.vm.usap_pool_size_min=1
-dalvik.vm.usap_refill_threshold=1
-
 # Official ART Baseline Profile / JIT profile & MADV_WILLNEED prefetching
 dalvik.vm.usejitprofiles=true
 dalvik.vm.profilebootclasspath=true
