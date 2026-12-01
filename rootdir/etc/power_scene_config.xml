@@ -3,53 +3,38 @@
  * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  *
- * PulseCore v1.1.0 ("GameCore") synced Unisoc AIDL v3 PowerHAL scenes
+ * PulseCore v1.0.0 ("Exceed All Limits") synced Unisoc AIDL v3 PowerHAL scenes
  * for Infinix Smart 8 (X6525 / Unisoc T606 / ums9230).
  *
- * Automatic zero-daemon game-entry / game-exit tuning via Android Mode.GAME
- * & Mode.GAME_LOADING:
- *  - Un-parks all 8 CPU cores (6x A55 + 2x A75) via sprd_isolation.
- *  - Switches BORE sched_burst_penalty_scale 1280 -> 640 in games.
- *  - Lowers Le9uo clean_low/min_kbytes 131072/65536 -> 65536/32768 to free
- *    RAM for 1.5-2.5 GB 3D game textures & shader heaps.
- *  - Tightens Mali-G57 polling_interval & dvfs_period to 16ms, expands shared
- *    GPU pool to 48MB (12288 pages), and enables local-priority JS scheduling.
- *  - Boosts eMMC read_ahead_kb -> 512 + LPDDR4X backdoor=1 during game_loading.
- *  - Mirrors core game scenes into <mode name="performance">.
+ * Improvements over stock X6525 power_scene_config.xml:
+ * - Adds official Android PowerHAL v3 scenes missing from stock:
+ *     game, game_loading, expensive_rendering, sustained_performance,
+ *     display_update_imminent, audio_streaming_low_latency.
+ * - Uses real X6525 T606 max OPP (1612000 kHz) instead of T616 1820000/2028000.
+ * - Removes camera_high_perf's vm/watermark_scale_factor=200 clobber (which
+ *   fought PulseCore MemPulse and caused OOM kill storms on Camera launch).
+ * - Removes interaction_fling's hard GPU 650 MHz lock (which fought PulseGPU
+ *   FrameLead/FrameLock) and dead schedutil/* writes (invalid under PulseGov).
+ * - Wires Unisoc DDR DFS max + backdoor turbo into game_loading / benchmark /
+ *   expensive_rendering while leaving CPU/GPU clock scaling to PulseGov/PulseGPU.
 -->
 <power>
     <mode name="normal">
         <scene name="fixed_performance">
-            <set path="/sys/devices/system/cpu/sprd_isolation/core_crl_cluster0" file="min_cpus" value="6" />
-            <set path="/sys/devices/system/cpu/sprd_isolation/core_crl_cluster1" file="min_cpus" value="2" />
             <set path="/sys/class/devfreq/scene-frequency/sprd-governor" file="scene_boost_dfs" value="max" />
             <set path="subsys" file="uclamp" value="conf_game" />
         </scene>
         <scene name="game">
-            <set path="/sys/devices/system/cpu/sprd_isolation/core_crl_cluster0" file="min_cpus" value="6" />
-            <set path="/sys/devices/system/cpu/sprd_isolation/core_crl_cluster1" file="min_cpus" value="2" />
             <set path="/sys/class/devfreq/scene-frequency/sprd-governor" file="scene_boost_dfs" value="max" />
-            <set path="/proc/sys/kernel" file="sched_burst_penalty_scale" value="640" />
-            <set path="/proc/sys/vm" file="clean_low_kbytes" value="65536" />
-            <set path="/proc/sys/vm" file="clean_min_kbytes" value="32768" />
-            <set path="/sys/class/devfreq/23100000.gpu" file="polling_interval" value="16" />
-            <set path="/sys/class/devfreq/23100000.gpu/device" file="dvfs_period" value="16" />
-            <set path="/sys/class/devfreq/23100000.gpu/device/mempool" file="max_size" value="12288" />
-            <set path="/sys/class/devfreq/23100000.gpu/device" file="js_ctx_scheduling_mode" value="1" />
             <set path="subsys" file="uclamp" value="conf_game" />
         </scene>
         <scene name="game_loading">
-            <set path="/sys/devices/system/cpu/sprd_isolation/core_crl_cluster0" file="min_cpus" value="6" />
-            <set path="/sys/devices/system/cpu/sprd_isolation/core_crl_cluster1" file="min_cpus" value="2" />
             <set path="/sys/devices/system/cpu/cpufreq/policy0" file="scaling_min_freq" value="1612000" />
             <set path="/sys/devices/system/cpu/cpufreq/policy0" file="scaling_max_freq" value="1612000" />
             <set path="/sys/devices/system/cpu/cpufreq/policy6" file="scaling_min_freq" value="1612000" />
             <set path="/sys/devices/system/cpu/cpufreq/policy6" file="scaling_max_freq" value="1612000" />
             <set path="/sys/class/devfreq/scene-frequency/sprd-governor" file="scene_boost_dfs" value="max" />
             <set path="/sys/class/devfreq/scene-frequency/sprd-governor" file="backdoor" value="1" />
-            <set path="/sys/block/mmcblk0/queue" file="read_ahead_kb" value="512" />
-            <set path="/proc/sys/vm" file="clean_low_kbytes" value="65536" />
-            <set path="/proc/sys/vm" file="clean_min_kbytes" value="32768" />
             <set path="subsys" file="uclamp" value="conf_launch" />
             <set path="/sys/devices/system/cpu/cpu0/cpuidle/state1" file="disable" value="1" />
             <set path="/sys/devices/system/cpu/cpu1/cpuidle/state1" file="disable" value="1" />
@@ -62,8 +47,6 @@
         </scene>
         <scene name="expensive_rendering">
             <set path="/sys/class/devfreq/scene-frequency/sprd-governor" file="scene_boost_dfs" value="max" />
-            <set path="/sys/class/devfreq/23100000.gpu" file="polling_interval" value="16" />
-            <set path="/sys/class/devfreq/23100000.gpu/device" file="dvfs_period" value="16" />
             <set path="subsys" file="uclamp" value="conf_game" />
         </scene>
         <scene name="sustained_performance">
@@ -96,8 +79,6 @@
             <set path="/sys/devices/system/cpu/cpufreq/policy6" file="scaling_max_freq" value="1612000" />
         </scene>
         <scene name="benchmark">
-            <set path="/sys/devices/system/cpu/sprd_isolation/core_crl_cluster0" file="min_cpus" value="6" />
-            <set path="/sys/devices/system/cpu/sprd_isolation/core_crl_cluster1" file="min_cpus" value="2" />
             <set path="/sys/devices/system/cpu/cpufreq/policy0" file="scaling_min_freq" value="1612000" />
             <set path="/sys/devices/system/cpu/cpufreq/policy0" file="scaling_max_freq" value="1612000" />
             <set path="/sys/devices/system/cpu/cpufreq/policy6" file="scaling_min_freq" value="1612000" />
@@ -129,8 +110,7 @@
             <set path="/sys/class/devfreq/scene-frequency/sprd-governor" file="scene_boost_dfs" value="max" />
         </scene>
         <scene name="performance">
-            <set path="/sys/devices/system/cpu/sprd_isolation/core_crl_cluster0" file="min_cpus" value="6" />
-            <set path="/sys/devices/system/cpu/sprd_isolation/core_crl_cluster1" file="min_cpus" value="2" />
+            <set path="/sys/devices/system/cpu/sprd_isolation/core_crl_cluster0" file="min_cpus" value="3" />
             <set path="/sys/devices/system/cpu/cpufreq/policy0" file="scaling_min_freq" value="1612000" />
             <set path="/sys/devices/system/cpu/cpufreq/policy0" file="scaling_max_freq" value="1612000" />
             <set path="/sys/class/devfreq/scene-frequency/sprd-governor" file="scene_boost_dfs" value="max" />
@@ -243,36 +223,5 @@
     <mode name="low_power" />
     <mode name="power_save" />
     <mode name="ultra_power_save" />
-    <mode name="performance">
-        <scene name="game">
-            <set path="/sys/devices/system/cpu/sprd_isolation/core_crl_cluster0" file="min_cpus" value="6" />
-            <set path="/sys/devices/system/cpu/sprd_isolation/core_crl_cluster1" file="min_cpus" value="2" />
-            <set path="/sys/class/devfreq/scene-frequency/sprd-governor" file="scene_boost_dfs" value="max" />
-            <set path="/sys/class/devfreq/scene-frequency/sprd-governor" file="backdoor" value="1" />
-            <set path="/proc/sys/kernel" file="sched_burst_penalty_scale" value="640" />
-            <set path="/proc/sys/vm" file="clean_low_kbytes" value="65536" />
-            <set path="/proc/sys/vm" file="clean_min_kbytes" value="32768" />
-            <set path="/sys/class/devfreq/23100000.gpu" file="polling_interval" value="16" />
-            <set path="/sys/class/devfreq/23100000.gpu/device" file="dvfs_period" value="16" />
-            <set path="/sys/class/devfreq/23100000.gpu/device/mempool" file="max_size" value="12288" />
-            <set path="/sys/class/devfreq/23100000.gpu/device" file="js_ctx_scheduling_mode" value="1" />
-            <set path="subsys" file="uclamp" value="conf_game" />
-        </scene>
-        <scene name="game_loading">
-            <set path="/sys/devices/system/cpu/sprd_isolation/core_crl_cluster0" file="min_cpus" value="6" />
-            <set path="/sys/devices/system/cpu/sprd_isolation/core_crl_cluster1" file="min_cpus" value="2" />
-            <set path="/sys/devices/system/cpu/cpufreq/policy0" file="scaling_min_freq" value="1612000" />
-            <set path="/sys/devices/system/cpu/cpufreq/policy6" file="scaling_min_freq" value="1612000" />
-            <set path="/sys/class/devfreq/scene-frequency/sprd-governor" file="scene_boost_dfs" value="max" />
-            <set path="/sys/class/devfreq/scene-frequency/sprd-governor" file="backdoor" value="1" />
-            <set path="/sys/block/mmcblk0/queue" file="read_ahead_kb" value="512" />
-            <set path="subsys" file="uclamp" value="conf_launch" />
-        </scene>
-        <scene name="expensive_rendering">
-            <set path="/sys/class/devfreq/scene-frequency/sprd-governor" file="scene_boost_dfs" value="max" />
-            <set path="/sys/class/devfreq/23100000.gpu" file="polling_interval" value="16" />
-            <set path="/sys/class/devfreq/23100000.gpu/device" file="dvfs_period" value="16" />
-            <set path="subsys" file="uclamp" value="conf_game" />
-        </scene>
-    </mode>
+    <mode name="performance" />
 </power>

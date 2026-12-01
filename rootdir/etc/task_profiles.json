@@ -5,15 +5,9 @@
       "Actions": [
         {
           "Name": "JoinCgroup",
-          "Params": {
+          "Params":
+          {
             "Controller": "cpu",
-            "Path": "background"
-          }
-        },
-        {
-          "Name": "JoinCgroup",
-          "Params": {
-            "Controller": "cpuset",
             "Path": "background"
           }
         }
@@ -24,7 +18,8 @@
       "Actions": [
         {
           "Name": "JoinCgroup",
-          "Params": {
+          "Params":
+          {
             "Controller": "cpu",
             "Path": ""
           }
@@ -36,15 +31,9 @@
       "Actions": [
         {
           "Name": "JoinCgroup",
-          "Params": {
+          "Params":
+          {
             "Controller": "cpu",
-            "Path": "foreground"
-          }
-        },
-        {
-          "Name": "JoinCgroup",
-          "Params": {
-            "Controller": "cpuset",
             "Path": "foreground"
           }
         }
@@ -55,15 +44,9 @@
       "Actions": [
         {
           "Name": "JoinCgroup",
-          "Params": {
+          "Params":
+          {
             "Controller": "cpu",
-            "Path": "top-app"
-          }
-        },
-        {
-          "Name": "JoinCgroup",
-          "Params": {
-            "Controller": "cpuset",
             "Path": "top-app"
           }
         }
@@ -74,33 +57,10 @@
       "Actions": [
         {
           "Name": "JoinCgroup",
-          "Params": {
+          "Params":
+          {
             "Controller": "cpu",
             "Path": "rt"
-          }
-        }
-      ]
-    },
-    {
-      "Name": "LowIoPriority",
-      "Actions": [
-        {
-          "Name": "JoinCgroup",
-          "Params": {
-            "Controller": "blkio",
-            "Path": "background"
-          }
-        }
-      ]
-    },
-    {
-      "Name": "NormalIoPriority",
-      "Actions": [
-        {
-          "Name": "JoinCgroup",
-          "Params": {
-            "Controller": "blkio",
-            "Path": ""
           }
         }
       ]
@@ -110,7 +70,8 @@
       "Actions": [
         {
           "Name": "JoinCgroup",
-          "Params": {
+          "Params":
+          {
             "Controller": "blkio",
             "Path": "foreground"
           }
@@ -122,7 +83,8 @@
       "Actions": [
         {
           "Name": "JoinCgroup",
-          "Params": {
+          "Params":
+          {
             "Controller": "blkio",
             "Path": "foreground"
           }
