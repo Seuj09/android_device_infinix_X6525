@@ -31,6 +31,9 @@
     <integer name="config_defaultPeakRefreshRate">90</integer>
     <integer name="config_defaultRefreshRate">0</integer>
 
+    <!-- 3.5mm Audio Jack: Unisoc SC2730 reports jack insert via evdev input switch (SW_HEADPHONE_INSERT) -->
+    <bool name="config_useDevInputEventForAudioJack">true</bool>
+
     <!-- PinnerService: lock hot AOT framework/UI native code in RAM (~35MB) to prevent eMMC page-faults -->
     <string-array name="config_defaultPinnerServiceFiles" translatable="false">
         <item>"/system/framework/arm64/boot-framework.oat"</item>
