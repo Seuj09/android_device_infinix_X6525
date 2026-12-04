@@ -17,7 +17,7 @@
     <bool name="config_wifiSaveFactoryMacToWifiConfigStore" translatable="false">false</bool>
     <bool name="config_wifiSoftap5ghzSupported" translatable="false">true</bool>
     <bool name="config_wifiSoftapPassphraseAsciiEncodableCheck" translatable="false">false</bool>
-    <bool name="config_wifi_background_scan_support" translatable="false">true</bool>
+    <bool name="config_wifi_background_scan_support" translatable="false">false</bool>
     <bool name="config_wifi_connected_mac_randomization_supported" translatable="false">true</bool>
     <bool name="config_wifi_fast_bss_transition_enabled" translatable="false">true</bool>
     <bool name="config_wifi_framework_enable_associated_network_selection" translatable="false">false</bool>

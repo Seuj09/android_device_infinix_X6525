@@ -154,7 +154,7 @@
             <set path="/sys/devices/system/cpu/cpufreq/policy6" file="scaling_max_freq" value="1612000" />
         </scene>
         <scene name="video_60fps">
-            <set path="/sys/devices/system/cpu/cpufreq/policy0" file="scaling_min_freq" value="1404000" />
+            <set path="/sys/devices/system/cpu/cpufreq/policy0" file="scaling_min_freq" value="1378000" />
             <set path="/sys/devices/system/cpu/cpufreq/policy0" file="scaling_max_freq" value="1612000" />
             <set path="/sys/devices/system/cpu/cpufreq/policy6" file="scaling_min_freq" value="1404000" />
             <set path="/sys/devices/system/cpu/cpufreq/policy6" file="scaling_max_freq" value="1612000" />
@@ -216,7 +216,7 @@
             <set path="subsys" file="uclamp" value="conf_3" />
         </scene>
         <scene name="tran_volume_boost">
-            <set path="/sys/devices/system/cpu/cpufreq/policy0" file="scaling_min_freq" value="1000000" />
+            <set path="/sys/devices/system/cpu/cpufreq/policy0" file="scaling_min_freq" value="1040000" />
             <set path="subsys" file="uclamp" value="conf_2" />
         </scene>
     </mode>
