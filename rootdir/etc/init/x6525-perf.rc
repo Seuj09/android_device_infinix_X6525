@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Runtime performance, gaming, storage (ADIOS eMMC 5.1), memory (Le9uo/MGLRU/ZRAM),
-# 90Hz BORE/CASS scheduler, Mali-G57 Valhall pool/DVFS, network, and PulseCore v1.1.0
-# ("Smoother Than Ever: Game Edition" v2.1) sync for Infinix Smart 8 (X6525 / ums9230).
+# 90Hz BORE/CASS scheduler, Mali-G57 Valhall pool/DVFS, network, and PulseCore v1.2.0
+# ("LAVD-Sync / FrameFlow" + "Smoother Than Ever" v3.1) sync for Infinix Smart 8 (X6525 / ums9230).
 
 on post-fs-data
     # Override stock Android 13 Go tiny Dalvik heap set by vendor init.md.rc on early-init
@@ -15,6 +15,10 @@ on post-fs-data
     setprop dalvik.vm.heapminfree 8m
     setprop dalvik.vm.heapmaxfree 16m
     setprop dalvik.vm.madvise-random false
+
+    # Set fq_codel before second-stage init.insmod.sh probes wlan0/seth_lte*
+    # so interfaces attach fq_codel natively instead of kernel-default cake split-gso.
+    write /proc/sys/net/core/default_qdisc fq_codel
 
 on boot
     # Stop dead Transsion XOS / broken Samsung-UFS-on-eMMC / debug daemons inherited from stock vendor.
@@ -32,12 +36,14 @@ on boot
     chown system system /sys/kernel/pulsecore/thermflow/bypass
     chown system system /sys/kernel/pulsecore/thermflow/charge_cap_enabled
     chown system system /sys/kernel/pulsecore/framepulse/render_sprint
+    chown system system /sys/kernel/pulsecore/framepulse/frame_idle
     chown system system /sys/kernel/pulsecore/mempulse/sched/cache_anchor
     chmod 0664 /sys/kernel/pulsecore/profile
     chmod 0664 /sys/kernel/pulsecore/enabled
     chmod 0664 /sys/kernel/pulsecore/thermflow/bypass
     chmod 0664 /sys/kernel/pulsecore/thermflow/charge_cap_enabled
     chmod 0664 /sys/kernel/pulsecore/framepulse/render_sprint
+    chmod 0664 /sys/kernel/pulsecore/framepulse/frame_idle
     chmod 0664 /sys/kernel/pulsecore/mempulse/sched/cache_anchor
 
 on property:persist.sys.pulsecore.profile=*
@@ -57,18 +63,22 @@ on property:sys.boot_completed=1
     chown system system /sys/kernel/pulsecore/thermflow/bypass
     chown system system /sys/kernel/pulsecore/thermflow/charge_cap_enabled
     chown system system /sys/kernel/pulsecore/framepulse/render_sprint
+    chown system system /sys/kernel/pulsecore/framepulse/frame_idle
     chown system system /sys/kernel/pulsecore/mempulse/sched/cache_anchor
     chmod 0664 /sys/kernel/pulsecore/profile
     chmod 0664 /sys/kernel/pulsecore/enabled
     chmod 0664 /sys/kernel/pulsecore/thermflow/bypass
     chmod 0664 /sys/kernel/pulsecore/thermflow/charge_cap_enabled
     chmod 0664 /sys/kernel/pulsecore/framepulse/render_sprint
+    chmod 0664 /sys/kernel/pulsecore/framepulse/frame_idle
     chmod 0664 /sys/kernel/pulsecore/mempulse/sched/cache_anchor
     write /sys/kernel/pulsecore/enabled 1
     write /sys/kernel/pulsecore/profile ${persist.sys.pulsecore.profile:-smooth}
 
     # Release sprd-cpufreq-v2 boot boost immediately so PulseGov owns scaling without post-boot heat.
-    write /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq 1404000
+    # policy0 (A55) valid OPPs: 614400 768000 884000 1040000 1228800 1378000 1536000 1612000
+    # policy6 (A75) valid OPPs: 768000 1040000 1228800 1404000 1536000 1612000
+    write /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq 1536000
     write /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq 1612000
     write /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq 1404000
     write /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq 1612000
@@ -94,8 +104,9 @@ on property:sys.boot_completed=1
     write /proc/sys/kernel/printk "1 4 1 4"
 
     # Scheduler cpuset & uclamp containment (protect 2x Cortex-A75 cores 6-7).
-    # Keep stock EAS (sched_energy_aware=1), BORE/CASS defaults, and RT uclamp=1024
-    # so SurfaceFlinger / InputDispatcher RT threads stay snappy.
+    # Keep stock EAS (sched_energy_aware=1), BORE/CASS defaults, and restore RT uclamp=1024
+    # (Android/vendor init zeroes it to 0) so SurfaceFlinger / InputDispatcher RT threads stay snappy.
+    write /proc/sys/kernel/sched_util_clamp_min_rt_default 1024
     write /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
     write /dev/cpuset/background/cpus 0-3
     write /dev/cpuset/system-background/cpus 0-3
@@ -103,23 +114,22 @@ on property:sys.boot_completed=1
     write /dev/cpuset/foreground/cpus 0-5
     write /dev/cpuset/top-app/cpus 0-7
     write /proc/sys/kernel/sched_schedstats 0
-    write /proc/sys/kernel/sched_autogroup_enabled 0
     write /proc/sys/kernel/timer_migration 0
 
-    # Balanced, non-thrashing 4GB VM & ZRAM:
-    # - Gentle watermark_scale_factor=30 (~11MB cushion) and clean_low=0 so kswapd0
-    #   never spins at 297% sys / 100% iow fighting 96MB WMARK_HIGH + 128MB file pins.
+    # Balanced, non-thrashing 4GB VM & ZRAM (synced with PulseCore v1.2.0):
+    # - watermark_scale_factor=35 + extra_free_kbytes=12288 (12MB cushion) and clean_low=0
+    #   reduces direct-reclaim allocstalls without triggering kswapd0 thrashing.
     # - Disable legacy process_reclaim, zram_recomp_immediate, and kcompressd offload.
     write /proc/sys/vm/page-cluster 0
     write /proc/sys/vm/swappiness 100
     write /proc/sys/vm/direct_swappiness 60
-    write /proc/sys/vm/vfs_cache_pressure 80
+    write /proc/sys/vm/vfs_cache_pressure 70
     write /proc/sys/vm/dirty_ratio 20
     write /proc/sys/vm/dirty_background_ratio 5
     write /proc/sys/vm/dirty_writeback_centisecs 300
     write /proc/sys/vm/dirty_expire_centisecs 1500
-    write /proc/sys/vm/extra_free_kbytes 0
-    write /proc/sys/vm/watermark_scale_factor 30
+    write /proc/sys/vm/extra_free_kbytes 12288
+    write /proc/sys/vm/watermark_scale_factor 35
     write /proc/sys/vm/watermark_boost_factor 0
     write /proc/sys/vm/compaction_proactiveness 0
     write /proc/sys/vm/stat_interval 15
@@ -128,22 +138,42 @@ on property:sys.boot_completed=1
     write /proc/sys/vm/zram_recomp_immediate 0
     write /proc/sys/vm/kcompressd 0
     write /sys/kernel/mm/lru_gen/enabled y
-    write /sys/kernel/pulsecore/mempulse/mglru_min_ttl_ms 1000
-    write /sys/kernel/pulsecore/mempulse/touch_ttl_boost_ms 200
+    # Keep MGLRU min_ttl_ms=0 (synced with Helix 0d2106d / PulseCore 6d75486): non-zero
+    # min_ttl triggers kswapd0 OOM-kill storms on 4GB RAM even with >1GB MemAvailable.
+    write /sys/kernel/mm/lru_gen/min_ttl_ms 0
+    write /sys/kernel/pulsecore/mempulse/mglru_min_ttl_ms 0
+    write /sys/kernel/pulsecore/mempulse/touch_ttl_boost_ms 0
     write /sys/module/process_reclaim/parameters/enable_process_reclaim 0
 
     # Half-duplex eMMC 5.1 + ADIOS v3.3.0 queue:
+    # Also reset first_stage_mount 128MB (131072KB) readahead on dynamic partitions
+    # (dm-0..dm-11: system/vendor/product/system_ext/odm/vendor_dlkm/APEX) to 128KB
+    # because lowering mmcblk0 does not propagate to already-mapped dm-linear queues.
     write /sys/block/mmcblk0/queue/read_ahead_kb 256
+    write /sys/block/dm-0/queue/read_ahead_kb 128
+    write /sys/block/dm-1/queue/read_ahead_kb 128
+    write /sys/block/dm-2/queue/read_ahead_kb 128
+    write /sys/block/dm-3/queue/read_ahead_kb 128
+    write /sys/block/dm-4/queue/read_ahead_kb 128
+    write /sys/block/dm-5/queue/read_ahead_kb 128
+    write /sys/block/dm-6/queue/read_ahead_kb 128
+    write /sys/block/dm-7/queue/read_ahead_kb 128
+    write /sys/block/dm-8/queue/read_ahead_kb 128
+    write /sys/block/dm-9/queue/read_ahead_kb 128
+    write /sys/block/dm-10/queue/read_ahead_kb 128
+    write /sys/block/dm-11/queue/read_ahead_kb 128
     write /sys/block/mmcblk0/queue/nr_requests 128
     write /sys/block/mmcblk0/queue/add_random 0
     write /sys/block/mmcblk0/queue/rq_affinity 2
     write /sys/block/mmcblk0/queue/iostats 0
-    write /sys/block/mmcblk0/queue/iosched/batch_limit_write 16
-    write /sys/block/mmcblk0/queue/iosched/lat_target_read 1000000
-    write /sys/block/mmcblk0/queue/iosched/global_latency_window 8000000
+    write /sys/block/mmcblk0/queue/iosched/batch_limit_write 8
+    write /sys/block/mmcblk0/queue/iosched/lat_target_read 2000000
+    write /sys/block/mmcblk0/queue/iosched/global_latency_window 18000000
     write /sys/block/mmcblk0/queue/iosched/read_priority 12
 
-    # Keep kernel default TCP congestion control (bbrplus) + low-latency TCP knobs.
+    # Enforce fq_codel + bbrplus explicitly + low-latency TCP knobs.
+    write /proc/sys/net/core/default_qdisc fq_codel
+    write /proc/sys/net/ipv4/tcp_congestion_control bbrplus
     write /proc/sys/net/ipv4/tcp_fastopen 3
     write /proc/sys/net/ipv4/tcp_low_latency 1
     write /proc/sys/net/ipv4/tcp_slow_start_after_idle 0
