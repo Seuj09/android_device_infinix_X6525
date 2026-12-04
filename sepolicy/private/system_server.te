@@ -1,0 +1,4 @@
+# Allow system_server (PulseCoreBridge / ROM Settings) to read and write
+# /sys/kernel/pulsecore/* nodes chowned to system:system by x6525-perf.rc.
+allow system_server sysfs_pulsecore:dir r_dir_perms;
+allow system_server sysfs_pulsecore:file rw_file_perms;

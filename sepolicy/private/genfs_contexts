@@ -1,0 +1,1 @@
+genfscon sysfs /kernel/pulsecore u:object_r:sysfs_pulsecore:s0

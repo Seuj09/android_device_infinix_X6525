@@ -231,8 +231,8 @@ ODM_MANIFEST_FILES += $(DEVICE_PATH)/odm_manifest.xml
 # ----------------------------------------------------------------------------
 # SELinux
 # ----------------------------------------------------------------------------
-# Bring-up only. You will need real rules for the Unisoc HALs before shipping;
-# watch for avc denials in dmesg/logcat and add them under sepolicy/.
+# PulseCore sysfs (/sys/kernel/pulsecore/*) labels & system_server/vendor_init rules.
+SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/private
 # SELinux / Broken flags
 SELINUX_IGNORE_NEVERALLOWS := true
 BUILD_BROKEN_ELF_PREBUILT_PRODUCT_COPY_FILES := true

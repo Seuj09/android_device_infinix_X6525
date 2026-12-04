@@ -1,0 +1,2 @@
+# PulseCore kernel sysfs nodes (/sys/kernel/pulsecore/*)
+type sysfs_pulsecore, fs_type, sysfs_type;
