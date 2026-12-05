@@ -180,7 +180,8 @@ on property:persist.sys.pulsecore.angle_mode=balanced
 
 on property:persist.sys.pulsecore.angle_mode=turbo
     setprop debug.angle.validation false
-    setprop debug.angle.feature_overrides_enabled preferGlobalPipelineCache:forceFragmentShaderPrecisionHighpToMediump
+    # Artifact-free TBDR/UMA Mali-G57 overrides (77 chars <= 91; no FP16 highp->mediump glitches)
+    setprop debug.angle.feature_overrides_enabled preferGlobalPipelineCache:preferSubmitAtFBOBoundary:preferCPUForBufferSubData
     setprop debug.angle.feature_overrides_disabled supportsGraphicsPipelineLibrary:asyncCommandBufferReset
 
 on property:persist.sys.pulsecore.angle_mode=off
@@ -358,14 +359,18 @@ on property:sys.boot_completed=1
     write /sys/block/mmcblk0/queue/iosched/writes_starved 2
     write /sys/block/mmcblk0/queue/iosched/fifo_batch 8
     write /sys/block/mmcblk0/queue/iosched/front_merges 0
+    # kyber fallback knobs (third-party kyber kernels)
+    write /sys/block/mmcblk0/queue/iosched/read_lat_nsec 2000000
+    write /sys/block/mmcblk0/queue/iosched/write_lat_nsec 10000000
     # BFQ fallback knobs (third-party BFQ kernels)
     write /sys/block/mmcblk0/queue/iosched/low_latency 1
     write /sys/block/mmcblk0/queue/iosched/slice_idle 0
 
-    # Kernel-agnostic network congestion fallback (bbrplus -> bbr -> cubic) + fq_codel.
+    # Kernel-agnostic network congestion fallback (bbrplus -> bbr3 -> bbr -> cubic) + fq_codel.
     write /proc/sys/net/core/default_qdisc fq_codel
     write /proc/sys/net/ipv4/tcp_congestion_control cubic
     write /proc/sys/net/ipv4/tcp_congestion_control bbr
+    write /proc/sys/net/ipv4/tcp_congestion_control bbr3
     write /proc/sys/net/ipv4/tcp_congestion_control bbrplus
     write /proc/sys/net/ipv4/tcp_fastopen 3
     write /proc/sys/net/ipv4/tcp_low_latency 1

@@ -35,25 +35,29 @@ debug.sf.enable_transaction_tracing=false
 debug.graphics.game_default_frame_rate.disabled=true
 
 # HWUI / Skia Hardware Acceleration (verified against frameworks/base/libs/hwui/Properties.cpp):
-# - Explicit Mali-G57 TBDR partial updates + buffer age + PBO async texture uploads
+# - Explicit Mali-G57 TBDR partial updates + buffer age (disable PBOs on UMA Mali to avoid copy stalls)
+# - Wire HWUI RenderThread into Android 14-16 ADPF CPU/GPU hints
 # - Skip per-frame EGLManager telemetry & Skia/GPU tracing overhead
 # - Avoid redundant GL context init inside Vulkan games/apps (saves ~15-25 MB RAM each)
 ro.hwui.render_ahead=0
 debug.hwui.use_buffer_age=true
 debug.hwui.use_partial_updates=true
 debug.hwui.skip_empty_damage=true
-debug.hwui.use_gpu_pixel_buffers=true
+debug.hwui.use_gpu_pixel_buffers=false
 debug.hwui.skip_eglmanager_telemetry=true
 debug.hwui.initialize_gl_always=false
+debug.hwui.use_hint_manager=true
+debug.hwui.target_cpu_time_percent=70
+debug.hwui.enable_adpf_gpu_hint=true
 debug.hwui.skia_atrace_enabled=false
 debug.hwui.skia_tracing_enabled=false
 debug.hwui.trace_gpu_resources=false
 debug.hwui.trace_each_frame=false
 renderthread.skia.reduceopstasksplitting=true
 
-# PulseCore-DT v1.0 (Kernel-Agnostic Device-Side Engine) + PulseCore Bridge v2
+# PulseCore-DT v1.1 (Kernel-Agnostic Device-Side Engine) + PulseCore Bridge v2
 ro.pulsecore.dt=true
-ro.pulsecore.dt.version=1.0
+ro.pulsecore.dt.version=1.1
 ro.pulsecore.bridge=true
 ro.pulsecore.bridge.version=2
 persist.sys.pulsecore.auto_profile=true
@@ -70,7 +74,7 @@ persist.sys.pulsecore.blur_mode=darkmoon
 #   explicitlyCastMediumpFloatTo16Bit, and enableAsyncPipelineCacheCompression on ARM.
 # - Balanced default adds global pipeline cache (cuts 4GB RAM bloat) + dual persistent
 #   shader blob cache slots (stays well under Android's 91-char PROP_VALUE_MAX).
-# - Switch to FP16 high-throughput mode via: pulsecore-dt angle turbo
+# - Switch to artifact-free TBDR/UMA turbo via: pulsecore-dt angle turbo
 ro.gfx.angle.supported=true
 ro.egl.blobcache.multifile=true
 ro.egl.blobcache.multifile_limit=16777216
@@ -87,9 +91,16 @@ persist.sys.process_freezer_manager=false
 # Official ART Baseline Profile / JIT profile & MADV_WILLNEED prefetching
 dalvik.vm.usejitprofiles=true
 dalvik.vm.profilebootclasspath=true
+dalvik.vm.dex2oat-minidebuginfo=false
+dalvik.vm.minidebuginfo=false
 dalvik.vm.madvise.vdexfile.size=104857600
 dalvik.vm.madvise.odexfile.size=104857600
 dalvik.vm.madvise.artfile.size=4294967295
+pm.dexopt.install=speed-profile
+pm.dexopt.bg-dexopt=speed-profile
+pm.dexopt.first-boot=verify
+pm.dexopt.boot-after-ota=verify
+persist.device_config.runtime_native.usap_pool_enabled=true
 
 # ART dex2oat big.LITTLE CPU pinning (keep 2x Cortex-A75 cores 6-7 free for UI & games)
 dalvik.vm.boot-dex2oat-threads=6

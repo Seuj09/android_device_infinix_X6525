@@ -2,33 +2,38 @@
 # SPDX-FileCopyrightText: The LineageOS Project
 # SPDX-License-Identifier: Apache-2.0
 #
-# PulseCore-DT v1.0 — Zero-Daemon, Kernel-Agnostic Device-Side Control Utility
+# PulseCore-DT v1.1 — Zero-Daemon, Kernel-Agnostic Device-Side Control Utility
 # for Infinix Smart 8 (X6525 / ums9230 / Mali-G57 MP1 Valhall r40p0 / 4GB / eMMC 5.1).
 #
 # Works identically on PulseCore kernels (v1.0–v1.2+) AND any third-party/stock
-# X6525 kernel (schedutil, simple_ondemand, mq-deadline/bfq, lz4/lzo-rle).
+# X6525 kernel (schedutil, simple_ondemand, mq-deadline/kyber/bfq, lz4/lzo-rle).
 
 set -u
 
+w() {
+    [ -e "$1" ] && echo "$2" > "$1" 2>/dev/null || true
+}
+
 usage() {
     cat << 'EOF'
-PulseCore-DT v1.0 (X6525 Device-Side Engine — Zero Daemon)
+PulseCore-DT v1.1 (X6525 Device-Side Engine — Zero Daemon)
 
 Usage:
   pulsecore-dt status
       Show kernel mode (PulseCore vs Generic Fallback), CPU/GPU clocks &
-      governors, I/O scheduler, ZRAM, LMKD PSI config, ANGLE-Next mode,
-      blur engine, and SoC/battery thermals.
+      governors, I/O scheduler, ZRAM, LMKD PSI, 90Hz SF/ADPF flags,
+      ANGLE-Next mode, blur engine, and SoC/battery thermals.
 
   pulsecore-dt profile <battery|balanced|smooth|bypass|gaming|ultra>
-      Switch active performance profile (works on PulseCore AND any kernel).
+      Switch active performance profile LIVE on BOTH PulseCore kernels
+      (including Ultra Game Fine-Tune) AND generic/third-party kernels
+      (tunes schedutil, uclamp, ADIOS/mq-deadline, readahead & 4GB VM).
 
   pulsecore-dt angle <balanced|turbo|off>
       Switch ANGLE-Next Mali-G57 Valhall Vulkan feature override preset:
-        balanced  Global pipeline cache, dual blob cache slots, FBO submits,
-                  CPU BufferSubData, async cache compression (zero artifacts).
-        turbo     Adds Valhall 2x FP16 fragment throughput (highp->mediump)
-                  for heavy GLES 3.x games running on ANGLE.
+        balanced  Global pipeline cache + dual blob cache slots (zero artifacts).
+        turbo     Artifact-free TBDR Valhall turbo: global pipeline cache +
+                  FBO boundary submits + UMA CPU BufferSubData (no FP16 glitches).
         off       Stock ANGLE defaults.
 
   pulsecore-dt angle app <package> <angle|native|default>
@@ -105,8 +110,8 @@ cmd_status() {
     echo "ANGLE Enable : $(getprop debug.angle.feature_overrides_enabled)"
     echo "ANGLE Disable: $(getprop debug.angle.feature_overrides_disabled)"
     echo "Blur Mode    : $(getprop persist.sys.pulsecore.blur_mode) (algo=$(getprop debug.renderengine.blur_algorithm) disabled=$(getprop persist.sysui.disableBlur))"
-    echo "HWUI / RE    : hwui=$(getprop persist.sys.ax_hwui_renderer) re=$(getprop debug.renderengine.backend) egl_mf=$(getprop ro.egl.blobcache.multifile) skip_telem=$(getprop debug.hwui.skip_eglmanager_telemetry)"
-    echo "SF Pipeline  : layer_cache=$(getprop ro.surface_flinger.enable_layer_caching) latch=$(getprop debug.sf.latch_unsignaled)/auto=$(getprop debug.sf.auto_latch_unsignaled) tx_trace=$(getprop debug.sf.enable_transaction_tracing)"
+    echo "HWUI / RE    : hwui=$(getprop persist.sys.ax_hwui_renderer) re=$(getprop debug.renderengine.backend) pbo=$(getprop debug.hwui.use_gpu_pixel_buffers) adpf=$(getprop debug.hwui.use_hint_manager)/$(getprop debug.sf.enable_adpf_cpu_hint)"
+    echo "SF Pipeline  : layer_cache=$(getprop ro.surface_flinger.enable_layer_caching) latch=$(getprop debug.sf.latch_unsignaled)/auto=$(getprop debug.sf.auto_latch_unsignaled) gl_bp=$(getprop debug.sf.enable_gl_backpressure) dur=$(getprop debug.sf.use_phase_offsets_as_durations)"
     echo ""
 
     echo "=== Thermals ==="
@@ -122,11 +127,95 @@ cmd_status() {
     done
 }
 
+apply_generic_profile() {
+    case "$1" in
+        battery)
+            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 2000
+            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 4000
+            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/freq_margin 10
+            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/up_rate_limit_us 2000
+            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 4000
+            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 15
+            w /dev/cpuctl/top-app/cpu.uclamp.min 0
+            w /dev/cpuctl/background/cpu.uclamp.max 30
+            w /sys/block/mmcblk0/queue/read_ahead_kb 128
+            w /proc/sys/vm/extra_free_kbytes 12288
+            ;;
+        balanced|bypass)
+            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 1000
+            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 8000
+            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/freq_margin 15
+            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/up_rate_limit_us 500
+            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 12000
+            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 20
+            w /dev/cpuctl/top-app/cpu.uclamp.min 5
+            w /dev/cpuctl/background/cpu.uclamp.max 40
+            w /sys/block/mmcblk0/queue/read_ahead_kb 256
+            w /proc/sys/vm/extra_free_kbytes 12288
+            ;;
+        smooth)
+            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 500
+            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 12000
+            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/freq_margin 20
+            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/up_rate_limit_us 0
+            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 16000
+            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 25
+            w /dev/cpuctl/top-app/cpu.uclamp.min 10
+            w /dev/cpuctl/background/cpu.uclamp.max 40
+            w /sys/block/mmcblk0/queue/iosched/global_latency_window 18000000
+            w /sys/block/mmcblk0/queue/iosched/batch_limit_write 8
+            w /sys/block/mmcblk0/queue/read_ahead_kb 256
+            w /proc/sys/vm/extra_free_kbytes 12288
+            ;;
+        gaming)
+            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 0
+            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 18000
+            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/freq_margin 25
+            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/up_rate_limit_us 0
+            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 20000
+            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 30
+            w /dev/cpuctl/top-app/cpu.uclamp.min 25
+            w /dev/cpuctl/background/cpu.uclamp.max 30
+            w /sys/block/mmcblk0/queue/iosched/global_latency_window 18000000
+            w /sys/block/mmcblk0/queue/iosched/batch_limit_write 8
+            w /sys/block/mmcblk0/queue/read_ahead_kb 512
+            w /proc/sys/vm/extra_free_kbytes 16384
+            ;;
+        ultra)
+            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 0
+            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 22000
+            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/freq_margin 30
+            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/up_rate_limit_us 0
+            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 25000
+            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 35
+            w /dev/cpuctl/top-app/cpu.uclamp.min 35
+            w /dev/cpuctl/background/cpu.uclamp.max 25
+            w /sys/block/mmcblk0/queue/iosched/global_latency_window 20000000
+            w /sys/block/mmcblk0/queue/iosched/batch_limit_write 6
+            w /sys/block/mmcblk0/queue/read_ahead_kb 512
+            w /proc/sys/vm/extra_free_kbytes 16384
+            ;;
+    esac
+}
+
 cmd_profile() {
     p="${1:-}"
     case "$p" in
         battery|balanced|smooth|bypass|gaming|ultra)
-            setprop persist.sys.pulsecore.profile "$p"
+            setprop persist.sys.pulsecore.profile "$p" 2>/dev/null || true
+            PC_SVC=/data/adb/modules/pulsecore/service.sh
+            if [ -d /sys/kernel/pulsecore ]; then
+                if [ -f "$PC_SVC" ]; then
+                    sh "$PC_SVC" profile "$p" >/dev/null 2>&1 || true
+                else
+                    w /sys/kernel/pulsecore/profile "$p"
+                    w /sys/kernel/pulsecore/mempulse/mglru_min_ttl_ms 0
+                    w /sys/kernel/pulsecore/mempulse/touch_ttl_boost_ms 0
+                    apply_generic_profile "$p"
+                fi
+            else
+                apply_generic_profile "$p"
+            fi
             echo "PulseCore-DT profile set to: $p"
             ;;
         *)
@@ -161,11 +250,8 @@ cmd_angle_app() {
     found=0
     OLD_IFS="$IFS"
     IFS=","
-    set -- $cur_pkgs
-    pkg_count=$#
     i=1
     for p_item in $cur_pkgs; do
-        # Extract i-th value from cur_vals
         v_item=$(echo "$cur_vals" | cut -d',' -f"$i")
         if [ "$p_item" = "$pkg" ]; then
             found=1
@@ -209,9 +295,10 @@ cmd_angle() {
         turbo)
             setprop persist.sys.pulsecore.angle_mode turbo
             setprop debug.angle.validation false
-            setprop debug.angle.feature_overrides_enabled preferGlobalPipelineCache:forceFragmentShaderPrecisionHighpToMediump
+            # Artifact-free TBDR/UMA Mali-G57 overrides (77 chars <= 91; no FP16 highp->mediump glitches)
+            setprop debug.angle.feature_overrides_enabled preferGlobalPipelineCache:preferSubmitAtFBOBoundary:preferCPUForBufferSubData
             setprop debug.angle.feature_overrides_disabled supportsGraphicsPipelineLibrary:asyncCommandBufferReset
-            echo "ANGLE-Next mode set to: turbo [Mali Valhall 2x FP16] (relaunch target game to apply)"
+            echo "ANGLE-Next mode set to: turbo [Artifact-Free TBDR/UMA] (relaunch target game to apply)"
             ;;
         off)
             setprop persist.sys.pulsecore.angle_mode off
