@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: The LineageOS Project
 # SPDX-License-Identifier: Apache-2.0
 #
-# PulseCore-DT v1.2 — Zero-Daemon, Kernel-Agnostic Device-Side Control Utility
+# PulseCore-DT v1.3.0 — Zero-Daemon, Kernel-Agnostic Device-Side Control Utility
 # for Infinix Smart 8 (X6525 / ums9230 / Mali-G57 MP1 Valhall r40p0 / 4GB / eMMC 5.1).
 #
 # Stands strong BOTH on PulseCore kernels (v1.0–v1.3+) AND on stock/vanilla/
@@ -26,7 +26,7 @@ read_node() {
 
 usage() {
     cat << 'EOF'
-PulseCore-DT v1.2 (X6525 Standalone Device-Side Engine — Zero Daemon)
+PulseCore-DT v1.3.0 (X6525 Standalone Device-Side Engine — Zero Daemon)
 
 Usage:
   pulsecore-dt status
@@ -54,9 +54,9 @@ Usage:
 
   pulsecore-dt angle <balanced|turbo|gpl|off>
       Switch ANGLE-Next Mali-G57 Valhall Vulkan feature override preset:
-        balanced  Global pipeline cache + dual blob cache slots (default).
-        turbo     Artifact-free TBDR/UMA turbo: global pipeline cache +
-                  FBO boundary submits + UMA CPU BufferSubData (no FP16 bugs).
+        balanced  Global pipeline cache + dual blob cache slots.
+        turbo     Artifact-free TBDR/UMA turbo (default): global pipeline
+                  cache + FBO boundary submits + UMA CPU BufferSubData.
         gpl       Experimental Graphics Pipeline Library (opt-in test mode;
                   may regress cache serialization on some ARM Mali drivers).
         off       Stock ANGLE defaults.
@@ -70,11 +70,15 @@ Usage:
   pulsecore-dt angle list
       Show current ANGLE-Next mode and per-app ANGLE assignments.
 
-  pulsecore-dt render <vk|gl|status>
-      Switch HWUI + RenderEngine backend (boot-safe persistence):
-        vk  SkiaVulkan + skiavkthreaded (default tuned: Graphite off,
-            no redundant GL context, GPU comp — fast & stable on Mali-G57).
-        gl  SkiaGL + skiaglthreaded (classic OpenGL ES fallback).
+  pulsecore-dt render <hybrid|vk|gl|status>
+      Switch PulseRender / HWUI + RenderEngine backend (boot-safe persistence):
+        hybrid  PulseRender Hybrid GL+VK (Recommended): Ganesh Vulkan
+                RenderEngine (skiavkthreaded + GPU comp) + SkiaGL HWUI
+                (100% GLES/WebView/Camera compat, single ctx + lowram purge)
+                + ANGLE-Next Valhall Turbo for Vulkan-speed 3D GLES games.
+        vk      Full SkiaVulkan (skiavk + skiavkthreaded, Graphite=off,
+                no dual-GL context RAM bloat, lowram GPU cache purge).
+        gl      Classic SkiaGL (skiagl + skiaglthreaded fallback).
 
   pulsecore-dt hwaccel
       Show full hardware acceleration, renderer, ANGLE, EGL cache, zero-
@@ -179,7 +183,7 @@ cmd_status() {
     echo "ANGLE Enable : $(getprop debug.angle.feature_overrides_enabled)"
     echo "ANGLE Disable: $(getprop debug.angle.feature_overrides_disabled)"
     echo "Blur Mode    : $(getprop persist.sys.pulsecore.blur_mode) (algo=$(getprop debug.renderengine.blur_algorithm) disabled=$(getprop persist.sysui.disableBlur))"
-    echo "HWUI / RE    : mode=$(getprop persist.sys.pulsecore.render_mode) hwui=$(getprop debug.hwui.renderer)/$(getprop persist.sys.ax_hwui_renderer) re=$(getprop debug.renderengine.backend) pbo=$(getprop debug.hwui.use_gpu_pixel_buffers)"
+    echo "HWUI / RE    : mode=$(getprop persist.sys.pulsecore.render_mode) hwui=$(getprop debug.hwui.renderer)/$(getprop persist.sys.ax_hwui_renderer) re=$(getprop debug.renderengine.backend) mempol=$(getprop debug.hwui.app_memory_policy)"
     echo "SF Pipeline  : layer_cache=$(getprop ro.surface_flinger.enable_layer_caching) latch=$(getprop debug.sf.latch_unsignaled)/auto=$(getprop debug.sf.auto_latch_unsignaled) gl_bp=$(getprop debug.sf.enable_gl_backpressure)"
     echo ""
 
@@ -426,6 +430,19 @@ cmd_angle() {
     esac
 }
 
+# Interrogate live SurfaceFlinger mDebugDisableHWC via binder code 1010 (5th int32 word).
+# Returns: "1" (GPU comp live), "0" (HWC overlays live), or "n/a" (binder unreachable).
+sf_hw_overlay_live() {
+    out=$(service call SurfaceFlinger 1010 2>/dev/null) || { echo "n/a"; return; }
+    # Parcel output lines like: Result: Parcel(00000000 00000000 00000000 00000000 00000001 '...')
+    hex=$(echo "$out" | tr -cs '0-9a-fA-F' ' ' | awk '{print $5}')
+    case "$hex" in
+        00000001) echo "1" ;;
+        00000000) echo "0" ;;
+        *)        echo "n/a" ;;
+    esac
+}
+
 cmd_hw_overlay() {
     m="${1:-status}"
     case "$m" in
@@ -441,10 +458,15 @@ cmd_hw_overlay() {
             ;;
         status)
             v=$(getprop persist.sys.pulsecore.disable_hw_overlays 2>/dev/null)
-            if [ "$v" = "1" ]; then
-                echo "HW Overlays: DISABLED (GPU composition, persist=1)"
+            live=$(sf_hw_overlay_live)
+            if [ "$live" = "1" ]; then
+                echo "HW Overlays: DISABLED (LIVE GPU comp verified via SF 1010, persist=${v:-0})"
+            elif [ "$live" = "0" ]; then
+                echo "HW Overlays: ENABLED (LIVE stock HWC via SF 1010, persist=${v:-0})"
+            elif [ "$v" = "1" ]; then
+                echo "HW Overlays: DISABLED (persist=1, live SF 1010 unavailable)"
             else
-                echo "HW Overlays: ENABLED (stock HWC, persist=${v:-0})"
+                echo "HW Overlays: ENABLED (persist=${v:-0}, live SF 1010 unavailable)"
             fi
             ;;
         *)
@@ -484,11 +506,30 @@ cmd_blur() {
 cmd_render() {
     backend="${1:-status}"
     case "$backend" in
+        hybrid|pulserender|pr)
+            setprop persist.sys.pulsecore.render_mode hybrid
+            setprop debug.hwui.renderer skiagl
+            setprop persist.sys.ax_hwui_renderer skiagl
+            setprop debug.renderengine.backend skiavkthreaded
+            setprop debug.renderengine.graphite false
+            setprop debug.hwui.initialize_gl_always false
+            setprop debug.hwui.app_memory_policy lowram
+            setprop debug.hwui.skip_eglmanager_telemetry true
+            setprop persist.sys.pulsecore.disable_hw_overlays 1
+            service call SurfaceFlinger 1008 i32 1 >/dev/null 2>&1 || true
+            if [ "$(getprop persist.sys.pulsecore.angle_mode)" = "off" ] || [ -z "$(getprop persist.sys.pulsecore.angle_mode)" ]; then
+                cmd_angle turbo >/dev/null 2>&1 || true
+            fi
+            echo "Render backend set to: PulseRender Hybrid GL+VK (RenderEngine=skiavkthreaded GPU comp + HWUI=skiagl lowram + ANGLE-Next Turbo)."
+            echo "Relaunch apps (or reboot for SurfaceFlinger) to apply everywhere."
+            ;;
         gl|skiagl)
             setprop persist.sys.pulsecore.render_mode gl
             setprop debug.hwui.renderer skiagl
             setprop persist.sys.ax_hwui_renderer skiagl
             setprop debug.renderengine.backend skiaglthreaded
+            setprop debug.hwui.app_memory_policy lowram
+            setprop debug.hwui.skip_eglmanager_telemetry true
             echo "Render backend set to: SkiaGL (skiagl + skiaglthreaded). Relaunch apps or reboot for SurfaceFlinger."
             ;;
         vk|skiavk)
@@ -498,6 +539,8 @@ cmd_render() {
             setprop debug.renderengine.backend skiavkthreaded
             setprop debug.renderengine.graphite false
             setprop debug.hwui.initialize_gl_always false
+            setprop debug.hwui.app_memory_policy lowram
+            setprop debug.hwui.skip_eglmanager_telemetry true
             setprop persist.sys.pulsecore.disable_hw_overlays 1
             service call SurfaceFlinger 1008 i32 1 >/dev/null 2>&1 || true
             echo "Render backend set to: SkiaVulkan Tuned (skiavk + skiavkthreaded, Graphite=off, no dual-GL RAM bloat, GPU comp)."
@@ -505,12 +548,14 @@ cmd_render() {
             ;;
         status)
             echo "Render Mode  : $(getprop persist.sys.pulsecore.render_mode)"
-            echo "HWUI (AOSP)  : $(getprop debug.hwui.renderer) (init_gl_always=$(getprop debug.hwui.initialize_gl_always))"
+            echo "HWUI (AOSP)  : $(getprop debug.hwui.renderer) (init_gl=$(getprop debug.hwui.initialize_gl_always) mempol=$(getprop debug.hwui.app_memory_policy) skip_tel=$(getprop debug.hwui.skip_eglmanager_telemetry))"
             echo "HWUI (Axion) : $(getprop persist.sys.ax_hwui_renderer)"
             echo "RenderEngine : $(getprop debug.renderengine.backend) (graphite=$(getprop debug.renderengine.graphite))"
+            echo "GPU Comp Live: $(sf_hw_overlay_live) (persist=$(getprop persist.sys.pulsecore.disable_hw_overlays))"
+            echo "ANGLE-Next   : $(getprop persist.sys.pulsecore.angle_mode)"
             ;;
         *)
-            echo "Usage: pulsecore-dt render <gl|vk|status>"
+            echo "Usage: pulsecore-dt render <hybrid|vk|gl|status>"
             return 1
             ;;
     esac
@@ -563,7 +608,7 @@ cmd_game_on() {
     cur_blur=$(getprop persist.sys.pulsecore.blur_mode 2>/dev/null)
     target_prof=$(getprop persist.sys.pulsecore.game_perf_profile 2>/dev/null)
     [ -n "$cur_prof" ] || cur_prof="smooth"
-    [ -n "$cur_blur" ] || cur_blur="darkmoon"
+    [ -n "$cur_blur" ] || cur_blur="full"
     [ -n "$target_prof" ] || target_prof="gaming"
 
     if [ ! -f "$GAME_STATE" ]; then
@@ -583,14 +628,14 @@ cmd_game_on() {
 cmd_game_off() {
     pkg="${1:-}"
     prev_prof="smooth"
-    prev_blur="darkmoon"
+    prev_blur="full"
     if [ -r "$GAME_STATE" ]; then
         prev_prof=$(awk -F= '/^PREV_PROF=/{print $2}' "$GAME_STATE" 2>/dev/null)
         prev_blur=$(awk -F= '/^PREV_BLUR=/{print $2}' "$GAME_STATE" 2>/dev/null)
         rm -f "$GAME_STATE" 2>/dev/null || true
     fi
     [ -n "$prev_prof" ] || prev_prof="smooth"
-    [ -n "$prev_blur" ] || prev_blur="darkmoon"
+    [ -n "$prev_blur" ] || prev_blur="full"
 
     cmd_profile "$prev_prof"
     cmd_blur "$prev_blur"
@@ -616,25 +661,41 @@ cmd_verify() {
         esac
     }
 
-    echo "=== PulseCore-DT v1.2.3 Self-Verification ==="
+    echo "=== PulseCore-DT v1.3.0 Self-Verification ==="
     [ "$(getprop debug.sf.latch_unsignaled)" = "1" ] && chk PASS "debug.sf.latch_unsignaled=1 (zero touch-lag)" || chk FAIL "debug.sf.latch_unsignaled != 1"
-    [ "$(getprop persist.sys.pulsecore.disable_hw_overlays)" = "1" ] && chk PASS "Unisoc HWC overlays disabled (GPU comp — zero green/status-bar glitches)" || chk WARN "Unisoc HWC overlays enabled (run 'pulsecore-dt hw-overlay off' if green flashes appear)"
+    sf_live=$(sf_hw_overlay_live)
+    sf_prop=$(getprop persist.sys.pulsecore.disable_hw_overlays)
+    if [ "$sf_live" = "1" ]; then
+        chk PASS "Unisoc HWC overlays DISABLED LIVE via SF 1010 (persist=${sf_prop:-0})"
+    elif [ "$sf_live" = "0" ]; then
+        chk WARN "Unisoc HWC overlays LIVE=ENABLED via SF 1010 (persist=${sf_prop:-0} — run 'pulsecore-dt hw-overlay off')"
+    elif [ "$sf_prop" = "1" ]; then
+        chk PASS "Unisoc HWC overlays persist=1 (SF 1010 binder check unavailable)"
+    else
+        chk WARN "Unisoc HWC overlays enabled (run 'pulsecore-dt hw-overlay off' if green flashes appear)"
+    fi
     [ "$(getprop debug.sf.predict_hwc_composition_strategy)" != "1" ] && chk PASS "predict_hwc_composition_strategy off (zero status-bar/HWC flicker)" || chk FAIL "debug.sf.predict_hwc_composition_strategy=1 (causes status bar & green HWC flashes!)"
     [ "$(getprop debug.hwui.use_gpu_pixel_buffers)" != "false" ] && chk PASS "HWUI PBOs stock (fast async photo texture uploads)" || chk WARN "debug.hwui.use_gpu_pixel_buffers=false (can stall photo uploads)"
     [ "$(getprop ro.egl.blobcache.multifile)" != "true" ] && chk PASS "EGL blobcache stock (Mali r40p0 glitch-free)" || chk WARN "ro.egl.blobcache.multifile=true (may glitch on Mali r40p0)"
+    [ "$(getprop debug.hwui.app_memory_policy)" = "lowram" ] && chk PASS "HWUI app_memory_policy=lowram (4GB UMA background GPU cache purge)" || chk WARN "HWUI app_memory_policy=$(getprop debug.hwui.app_memory_policy) (recommend lowram on 4GB)"
 
-    hw_ren=$(getprop debug.hwui.renderer)
+    hw_ren=$(getprop persist.sys.ax_hwui_renderer)
+    [ -n "$hw_ren" ] || hw_ren=$(getprop debug.hwui.renderer)
     re_ren=$(getprop debug.renderengine.backend)
     gr_ren=$(getprop debug.renderengine.graphite)
     ig_ren=$(getprop debug.hwui.initialize_gl_always)
-    case "${hw_ren}:${re_ren}" in
-        *vk*|*vulkan*)
-            [ "$gr_ren" != "true" ] && chk PASS "SkiaVulkan Ganesh active (hwui=${hw_ren} re=${re_ren} graphite=false init_gl=${ig_ren:-false})" || chk WARN "Experimental Skia Graphite enabled — set debug.renderengine.graphite=false on Mali r40p0"
-            ;;
-        *)
-            chk PASS "Renderer SkiaGL active (hwui=${hw_ren:-skiagl} re=${re_ren:-skiaglthreaded})"
-            ;;
-    esac
+    if [ "$hw_ren" = "skiagl" ] && [ "$re_ren" = "skiavkthreaded" ]; then
+        [ "$gr_ren" != "true" ] && chk PASS "PulseRender Hybrid GL+VK active (RE=skiavkthreaded Ganesh + HWUI=skiagl compat)" || chk WARN "Experimental Skia Graphite enabled — set debug.renderengine.graphite=false on Mali r40p0"
+    else
+        case "${hw_ren}:${re_ren}" in
+            *vk*|*vulkan*)
+                [ "$gr_ren" != "true" ] && chk PASS "Full SkiaVulkan Ganesh active (hwui=${hw_ren} re=${re_ren} graphite=false init_gl=${ig_ren:-false})" || chk WARN "Experimental Skia Graphite enabled — set debug.renderengine.graphite=false on Mali r40p0"
+                ;;
+            *)
+                chk PASS "Classic SkiaGL active (hwui=${hw_ren:-skiagl} re=${re_ren:-skiaglthreaded})"
+                ;;
+        esac
+    fi
 
     mttl=$(read_node /sys/kernel/mm/lru_gen/min_ttl_ms)
     [ "$mttl" = "0" ] && chk PASS "MGLRU min_ttl_ms=0 (4GB OOM-storm safe)" || chk WARN "MGLRU min_ttl_ms=$mttl (recommend 0 on 4GB)"

@@ -106,6 +106,7 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/rootdir/etc/init/hw/init.ram.gms.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.ram.gms.rc \
     $(LOCAL_PATH)/rootdir/etc/init/a-x6525-face.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/a-x6525-face.rc \
     $(LOCAL_PATH)/rootdir/etc/init/x6525-perf.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/x6525-perf.rc \
+    $(LOCAL_PATH)/rootdir/etc/init/x6525-pulserender.rc:$(TARGET_COPY_OUT_PRODUCT)/etc/init/x6525-pulserender.rc \
     $(LOCAL_PATH)/rootdir/etc/init/x6525-usb.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/x6525-usb.rc \
     $(LOCAL_PATH)/rootdir/bin/pulsecore-dt:$(TARGET_COPY_OUT_VENDOR)/bin/pulsecore-dt \
     $(LOCAL_PATH)/rootdir/etc/modules.load:$(TARGET_COPY_OUT_RECOVERY)/root/lib/modules/modules.load \

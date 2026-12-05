@@ -25,9 +25,9 @@ WITH_BCR := true
 TARGET_BOOT_ANIMATION_RES := 720
 TARGET_FACE_UNLOCK_SUPPORTED := true
 TARGET_ENABLE_BLUR := true
-# Use LunarisOS's lightweight KawaseDarkmoon blur on Mali-G57 MP1 to eliminate
-# heads-up notification / QS shade GPU & audio ("trrrttt") stalls while keeping glass blur.
-TARGET_LOW_END_BLUR := true
+# Keep full KawaseDualFilterV2 blur aligned with persist.sys.pulsecore.blur_mode=full
+# now that PulseRender (skiavkthreaded + GPU comp + RenderEngine VIP) handles it smoothly.
+TARGET_LOW_END_BLUR := false
 TARGET_SUPPORTED_REFRESH_RATES := 60,90
 USE_REALITY_ENGINE := true
 USE_ADVANCED_DISPLAY_COLOR := true

@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: The LineageOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# PulseRender & Unisoc HWC Overlay Persistence (Product-partition init hook)
+#
+# Lives in /product/etc/init/ (Treble-clean system/product context) so clean,
+# unrooted ROM builds can persist SurfaceFlinger 1008 (Disable HW Overlays)
+# across reboots without relying on a KernelSU module.
+#
+# SurfaceFlinger's mDebugDisableHWC (SurfaceFlinger.h) is volatile in-memory
+# state that resets to false on every reboot; firing SurfaceFlinger 1008 after
+# boot_completed guarantees glitch-free Ganesh Vulkan GPU composition on
+# Android 13 Unisoc HWC blobs out of the box.
+
+on property:sys.boot_completed=1 && property:persist.sys.pulsecore.disable_hw_overlays=1
+    exec_background - root system -- /system/bin/service call SurfaceFlinger 1008 i32 1
+
+on property:sys.boot_completed=1 && property:persist.sys.pulsecore.disable_hw_overlays=0
+    exec_background - root system -- /system/bin/service call SurfaceFlinger 1008 i32 0
