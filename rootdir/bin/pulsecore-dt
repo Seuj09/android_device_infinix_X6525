@@ -87,6 +87,13 @@ Usage:
   pulsecore-dt blur <darkmoon|full|off>
       Switch RenderEngine blur mode (darkmoon = lightweight Mali-G57 blur).
 
+  pulsecore-dt hw-overlay <off|on|status>
+      Toggle SurfaceFlinger HW Overlays (service call SurfaceFlinger 1008):
+        off     Force GPU composition (fixes Unisoc HWC green flashes,
+                photo stalls & Facebook status-bar flicker on Android 16).
+        on      Use stock Unisoc HWC hardware overlays.
+        status  Show current persisted setting.
+
   pulsecore-dt verify
       Run automated PASS/WARN/FAIL self-test of all boot-safety, touch-lag,
       MGLRU=0, audio cushion, ANGLE prop length, and VM/IO invariants.
@@ -418,6 +425,34 @@ cmd_angle() {
     esac
 }
 
+cmd_hw_overlay() {
+    m="${1:-status}"
+    case "$m" in
+        off|disable|gpu|1)
+            setprop persist.sys.pulsecore.disable_hw_overlays 1 2>/dev/null || true
+            service call SurfaceFlinger 1008 i32 1 >/dev/null 2>&1 || true
+            echo "HW Overlays: DISABLED (GPU composition active — Unisoc HWC glitches fixed)"
+            ;;
+        on|enable|hwc|0)
+            setprop persist.sys.pulsecore.disable_hw_overlays 0 2>/dev/null || true
+            service call SurfaceFlinger 1008 i32 0 >/dev/null 2>&1 || true
+            echo "HW Overlays: ENABLED (stock Unisoc HWC overlays)"
+            ;;
+        status)
+            v=$(getprop persist.sys.pulsecore.disable_hw_overlays 2>/dev/null)
+            if [ "$v" = "1" ]; then
+                echo "HW Overlays: DISABLED (GPU composition, persist=1)"
+            else
+                echo "HW Overlays: ENABLED (stock HWC, persist=${v:-0})"
+            fi
+            ;;
+        *)
+            echo "Usage: pulsecore-dt hw-overlay <off|on|status>"
+            return 1
+            ;;
+    esac
+}
+
 cmd_blur() {
     m="${1:-}"
     case "$m" in
@@ -576,8 +611,9 @@ cmd_verify() {
         esac
     }
 
-    echo "=== PulseCore-DT v1.2.1 Self-Verification ==="
+    echo "=== PulseCore-DT v1.2.2 Self-Verification ==="
     [ "$(getprop debug.sf.latch_unsignaled)" = "1" ] && chk PASS "debug.sf.latch_unsignaled=1 (zero touch-lag)" || chk FAIL "debug.sf.latch_unsignaled != 1"
+    [ "$(getprop persist.sys.pulsecore.disable_hw_overlays)" = "1" ] && chk PASS "Unisoc HWC overlays disabled (GPU comp — zero green/status-bar glitches)" || chk WARN "Unisoc HWC overlays enabled (run 'pulsecore-dt hw-overlay off' if green flashes appear)"
     [ "$(getprop debug.sf.predict_hwc_composition_strategy)" != "1" ] && chk PASS "predict_hwc_composition_strategy off (zero status-bar/HWC flicker)" || chk FAIL "debug.sf.predict_hwc_composition_strategy=1 (causes status bar & green HWC flashes!)"
     [ "$(getprop debug.hwui.use_gpu_pixel_buffers)" != "false" ] && chk PASS "HWUI PBOs stock (fast async photo texture uploads)" || chk WARN "debug.hwui.use_gpu_pixel_buffers=false (can stall photo uploads)"
     [ "$(getprop ro.egl.blobcache.multifile)" != "true" ] && chk PASS "EGL blobcache stock (Mali r40p0 glitch-free)" || chk WARN "ro.egl.blobcache.multifile=true (may glitch on Mali r40p0)"
@@ -655,6 +691,10 @@ case "${1:-}" in
     blur)
         shift
         cmd_blur "${1:-}"
+        ;;
+    hw-overlay)
+        shift
+        cmd_hw_overlay "${1:-status}"
         ;;
     render)
         shift

@@ -43,9 +43,9 @@ ro.hwui.render_ahead=0
 debug.hwui.skia_atrace_enabled=false
 renderthread.skia.reduceopstasksplitting=true
 
-# PulseCore-DT v1.2.1 (Kernel-Agnostic Device-Side Engine) + PulseCore Bridge v2
+# PulseCore-DT v1.2.2 (Kernel-Agnostic Device-Side Engine) + PulseCore Bridge v2
 ro.pulsecore.dt=true
-ro.pulsecore.dt.version=1.2.1
+ro.pulsecore.dt.version=1.2.2
 ro.pulsecore.bridge=true
 ro.pulsecore.bridge.version=2
 persist.sys.pulsecore.auto_profile=true
@@ -55,6 +55,10 @@ persist.sys.pulsecore.gpugov=pulsegpu
 persist.sys.pulsecore.game_perf_profile=ultra
 persist.sys.pulsecore.blur_mode=full
 persist.sys.pulsecore.render_mode=gl
+# Hardware-proven fix for Android 16 on stock Android 13 Unisoc HWC blobs:
+# Disabling HWC overlays (SurfaceFlinger 1008 i32 1) stops greenish scroll/keyboard
+# flashes, photo stalls, and Facebook status-bar flickering completely.
+persist.sys.pulsecore.disable_hw_overlays=1
 
 # ANGLE-Next Support (stock defaults on boot; opt-in per-app/preset via pulsecore-dt angle):
 ro.gfx.angle.supported=true

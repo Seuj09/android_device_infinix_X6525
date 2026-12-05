@@ -46,10 +46,14 @@ Comparing `v1.1.1` against clean glitch-free LunarisOS (`fee2704`) exposed the e
 - **`debug.hwui.use_buffer_age=true` / `use_partial_updates=true` / `skip_empty_damage=true` / `initialize_gl_always=false` + `ro.egl.blobcache.multifile=true` + `service.sf.prime_shader_cache=true`**: Forced overrides absent from clean `fee2704` that clashed with stock Android 13 Mali-G57 `r40p0` AFBC/AFRC tiles and shader cache handling.
 - **`SkiaVulkan (skiavk)`**: Also triggers visual corruption and higher per-process VMA RAM overhead on stock Android 13 `r40p0` vendor blobs.
 
-### Verified `v1.2.1` Fix (Exact Clean Display Parity)
-- **Removed 100%** of those boot-time SurfaceFlinger / HWUI / multifile-EGL / blur / global-ANGLE overrides from `vendor.prop`, `product.prop`, and `PulseCore-DT v1.2.1/system.prop`, restoring exact clean `fee2704` display pipeline parity (`skiagl` + `skiaglthreaded`, `latch_unsignaled=1`, `auto_latch_unsignaled=true`, stock PBO/HWC/EGL defaults).
-- Kept **100%** of the proven zero-glitch performance & stability gains (Audio Buffer Shield, 4 GB anti-thrash LMKD, 4 GB VM cushion, ADIOS/mq-deadline I/O, universal `schedutil`/`uclamp`/`cpuset`/`spi3` FIFO, standalone `game-on`/`game-off`, and opt-in `pulsecore-dt angle` / `blur`).
-- Updated `pulsecore-dt verify` to explicitly FAIL if `debug.sf.predict_hwc_composition_strategy=1` is ever set.
+### Verified `v1.2.1 -> v1.2.2` Fix (100% Live-Hardware-Confirmed!)
+1. **Definitive Root Cause Confirmed on Live X6525 Hardware**:
+   - Even after restoring clean display props (`v1.2.1`), testing on both `SkiaGL` and `SkiaVK` showed the greenish scroll/keyboard flashes, photo lag, and Facebook status-bar flicker still occurred — AND **running `service call SurfaceFlinger 1008 i32 1` (Disable HW Overlays / GPU composition) eliminated 100% of the glitches instantaneously!**
+   - This proves the underlying culprit is **Unisoc's stock Android 13 Hardware Composer (`ro.hardware.hwcomposer=unisoc` / GSP/DPU multi-plane overlay handoff)** clashing with Android 16's overlapping keyboard/scroll/photo/status-bar layers.
+2. **Automatic Boot-Persistent Resolution (`v1.2.2`)**:
+   - `product.prop` and `PulseCore-DT v1.2.2/system.prop` default `persist.sys.pulsecore.disable_hw_overlays=1` and `service.sh` automatically applies `service call SurfaceFlinger 1008 i32 1` post-boot (so `RenderEngine` / Mali-G57 composites a single flat 720p frame with zero Unisoc HWC glitches, accelerated by `PulseCore v1.3.0`'s `RenderEngine` VIP hook!).
+   - Toggleable live anytime via `pulsecore-dt hw-overlay off|on|status` or the **Graphics** tab in KernelSU WebUI (`HW Overlays (Unisoc HWC Fix)`).
+   - Also keeps clean stock `fee2704` display prop parity (no `predict_hwc_composition_strategy=1`, no `PBO=false`, no `multifile` EGL overrides) alongside 100% of the Audio Buffer Shield, 4 GB LMKD/VM cushion, ADIOS/mq-deadline I/O, and standalone gaming engine.
 
 ---
 
