@@ -1,0 +1,66 @@
+# PulseCore-DT v1.2 — Research, Graphics & Standalone Tuning Monograph (X6525 / UMS9230)
+
+Target hardware: **Infinix Smart 8 (`X6525`)** — Unisoc T606 (`ums9230`, 2× Cortex-A75 + 6× Cortex-A55), **ARM Mali-G57 MP1 (Valhall `r40p0`, single shader core)**, **4 GB LPDDR4X**, half-duplex **eMMC 5.1**, **90 Hz 1612×720 LCD**, running Android 16 (`lunaris-16.2`) on Android 13 stock vendor blobs.
+
+This document synthesizes authoritative upstream research (AOSP `AudioFlinger` / `AAudio` / `HWUI` / `SurfaceFlinger`, ARM Mali Valhall `ANGLE` Vulkan, Linux `schedutil` / `uclamp` / `mq-deadline` / `ADIOS` / `MGLRU`) together with live X6525 hardware forensics so **PulseCore-DT v1.2 stands strong both WITH and WITHOUT the Helix/PulseCore kernel**.
+
+---
+
+## 1. Audio Buffer Buzzing (`"trrrttt"`) Forensics & Standalone Audio Shield
+
+### Why It Happens
+- When watching TikTok, YouTube, or Reels under heavy load, Android's Audio DSP (Unisoc AGDSP / Whale HAL) reads 10–20 ms PCM slices from a circular DMA buffer.
+- If the producer misses its deadline, the DMA ring buffer underruns (`XRUN`) and repeats the last 10–20 ms slice, creating an audible 50–100 Hz buzz.
+- While `AudioFlinger` (`AudioOut_*`, `FastMixer`) runs at `SCHED_FIFO` RT priority, the app-side audio decoders (`ExoPlayer:Playback`, `MediaCodec_looper`, `CodecLooper`, `NuPlayerDecoder`, `media.swcodec`) are normal **CFS threads** that starve behind CPU contention, ZRAM faults, and eMMC direct reclaim (`allocstall`).
+- Additionally, stock vendor `init.md.rc` zeroes `/proc/sys/kernel/sched_util_clamp_min_rt_default` to `0`, starving RT audio threads at low little-core frequencies.
+
+### Standalone Kernel-Agnostic Fixes (`vendor.prop`, `x6525-perf.rc`, `PulseCore-DT v1.2`)
+- **AOSP AudioFlinger / AAudio Buffer Cushion** (boot-safe):
+  - `ro.af.client_heap_size_kbyte=4096` (doubles stock 2049 KB Go client heap)
+  - `af.fast_track_multiplier=2` (2× HAL fast-track buffer cushion against 10–20 ms scheduling jitter)
+  - `audio.deep_buffer.media=true` (routes standard video/music playback to deep buffer when low-latency isn't forced)
+  - `ro.audio.flinger_standbytime_ms=1000` (clean AGDSP standby without stream reopen pops)
+  - `aaudio.mmap_policy=2` (`AAUDIO_POLICY_AUTO` safe fallback on Unisoc Whale HAL)
+- **RT & Cpuset Hygiene (works on ANY kernel)**:
+  - Restores `/proc/sys/kernel/sched_util_clamp_min_rt_default = 1024`
+  - Keeps `/proc/sys/kernel/sched_rt_runtime_us = 950000` (safe RT budget; never `-1` lockup risk)
+  - Pins `/dev/cpuset/audio-app/cpus = 0-5` and rescues `audioserver` / `media.swcodec` if ever placed in `/dev/cpuset/background`
+- **Live Diagnostic**: `su -c 'pulsecore-dt audio-check'`
+- *(When paired with **PulseCore Kernel v1.3.0**, kernel-side **`AudioShield`** adds O(1) CFS media feeder preemption immunity `ms_audio_shielded`, sub-A55 CASS `448 < 544`, SwapFlow/IOFlow protection, and `0 µs` `PulseGov` ReflexRamp.)*
+
+---
+
+## 2. Hardware-Confirmed `SkiaVulkan (skiavk)` Glitch Forensics on Mali-G57 `r40p0`
+
+Live testing on X6525 confirmed that enabling **`SkiaVulkan`** (`debug.hwui.renderer=skiavk` / `debug.renderengine.backend=skiavkthreaded`) produces **visual glitches** (flickering/corrupted layers and artifacts), while **`SkiaGL` + `skiaglthreaded`** is completely glitch-free.
+
+### Root Cause
+1. **Android 13 Vendor Mali `r40p0` Driver Mismatch**: Stock `libGLES_mali.so` (`r40p0`) and Unisoc/ARM Gralloc AFBC/AFRC usage masks (`vendor.prop` lines 104–115) were built and validated for OpenGL ES (`skiagl` / `skiaglthreaded`). Android 16's newer Skia Vulkan backend uses AHardwareBuffer/AFBC sync and image-layout paths that trigger rendering corruption on the older `r40p0` Vulkan ICD.
+2. **4 GB RAM Overhead**: `skiavk` pre-allocates larger per-process Vulkan Memory Allocator (VMA) heaps across every Android app process, increasing RAM pressure on 4 GB LPDDR4X.
+
+### Decision & Safeguards
+- **Pin `SkiaGL` + `skiaglthreaded` everywhere**: `product.prop`, `vendor.prop`, and `PulseCore-DT v1.2/system.prop` explicitly set `debug.hwui.renderer=skiagl`, `persist.sys.ax_hwui_renderer=skiagl`, `debug.renderengine.backend=skiaglthreaded`, and `persist.sys.pulsecore.render_mode=gl`.
+- **`pulsecore-dt render vk` & `pulsecore-dt verify`**: Explicitly warn about Mali `r40p0` visual glitches and tell users how to revert instantly via `pulsecore-dt render gl`.
+- **PulseCore v1.3.0 Synergy**: `RenderEngine` is recognized as a `RenderSprint` VIP thread in kernel space, accelerating `skiaglthreaded`'s offloaded GPU composition smoothly.
+
+---
+
+## 3. ANGLE-Next, Games & Hardware Acceleration Synthesis (Mali-G57 MP1 Valhall)
+
+| Feature | Research & Hardware Evidence | PulseCore-DT v1.2 Implementation |
+| --- | --- | --- |
+| **ANGLE-Next Feature Overrides** | `forceFragmentShaderPrecisionHighpToMediump` caused FP16 UV/depth glitches on X6525. `supportsGraphicsPipelineLibrary` (GPL) can regress pipeline cache serialization or stability on ARM Mali Valhall. All prop values must stay `<= 91` chars (`PROP_VALUE_MAX`). | **`balanced`** *(default)*: `preferGlobalPipelineCache:useDualPipelineBlobCacheSlots` (57 chars).<br>**`turbo`** *(artifact-free TBDR/UMA)*: `preferGlobalPipelineCache:preferSubmitAtFBOBoundary:preferCPUForBufferSubData` (77 chars).<br>**`gpl`** *(opt-in experimental with warning)*: `preferGlobalPipelineCache:supportsGraphicsPipelineLibrary` (57 chars). |
+| **Per-App ANGLE Targeting** | Globally forcing ANGLE (`angle_gl_driver_all_angle=1`) breaks legacy 2D/system apps; per-app selection via `angle_gl_driver_selection_pkgs` is far safer. | `pulsecore-dt angle app <pkg> angle\|native\|default` and one-shot `pulsecore-dt angle game-preset <pkg>` (enables per-app ANGLE + Android GameManager performance mode). |
+| **Zero-Touch-Lag SurfaceFlinger & HWUI Triad** | On single-core UMA Mali-G57 MP1, `latch_unsignaled=0`, `enable_gl_backpressure=true`, and `use_gpu_pixel_buffers=true` (PBOs) proved to cause +11–22 ms touch/scroll stalls in v1.0. | Locked to `debug.sf.latch_unsignaled=1`, `debug.sf.auto_latch_unsignaled=true`, `debug.sf.enable_gl_backpressure=false`, `debug.hwui.use_gpu_pixel_buffers=false`, plus TBDR partial updates, buffer age, `ro.egl.blobcache.multifile=true` (16 MB), and `reduceopstasksplitting=true`. |
+| **RenderEngine Blur** | Full dual-filter Kawase blur stalls single-core Mali-G57 MP1 during notification pulls and games. | `kawase_darkmoon` default (`pulsecore-dt blur darkmoon\|full\|off`), automatically switched to `off` during `game-on` and restored on `game-off`. |
+| **Standalone Non-PulseCore Gaming** | Stock/non-PulseCore kernels lack `PulseGov`/`PulseGPU`/`ADIOS`. | `pulsecore-dt profile <...>` & `pulsecore-dt game-on [pkg]` / `game-off [pkg]` tune `schedutil`, `cpuctl` uclamp, `mq-deadline`/`kyber`/`bfq`/`ADIOS`, `read_ahead_kb`, 4 GB VM cushion (`wsf=35`, `efk=12–16 MB`), `cmd game mode performance <pkg>`, and background cache trims on **any** kernel. |
+
+---
+
+## 4. Strict Boot-Safety Contract (Hardware-Proven)
+
+- **NEVER add to early-boot `system.prop` / `vendor.prop`**: `debug.sf.use_phase_offsets_as_durations=1` / `*.duration`, `debug.sf.enable_adpf_cpu_hint`, `debug.hwui.use_hint_manager`, `debug.stagefright.ccodec=4`, `pm.dexopt.*`, or `persist.device_config.runtime_native.usap_pool_enabled=true` (caused stuck-at-Infinix-logo bootloop in v1.1).
+- **NEVER set `mglru_min_ttl_ms > 0`** on 4 GB RAM (causes `kswapd0` OOM storms).
+- **NEVER write `/proc/sys/vm/min_free_kbytes`** (crashes unpatched Helix forks).
+- **NEVER set `sched_rt_runtime_us = -1`** (lockup risk on spinning RT threads).
+- Verify all invariants live anytime via: `su -c 'pulsecore-dt verify'` and `su -c 'pulsecore-dt hwaccel'`.

@@ -460,7 +460,8 @@ cmd_render() {
             setprop debug.hwui.renderer skiavk
             setprop persist.sys.ax_hwui_renderer skiavk
             setprop debug.renderengine.backend skiavkthreaded
-            echo "Render backend set to: SkiaVulkan (skiavk + skiavkthreaded — lower CPU overhead, higher Vk RAM). Relaunch apps to apply."
+            echo "[WARNING] SkiaVulkan (skiavk) causes visual glitches on X6525 stock Mali-G57 r40p0 vendor blobs."
+            echo "Render backend set to: SkiaVulkan (test mode). Revert anytime via: pulsecore-dt render gl"
             ;;
         status)
             echo "Render Mode  : $(getprop persist.sys.pulsecore.render_mode)"
@@ -579,6 +580,18 @@ cmd_verify() {
     [ "$(getprop debug.sf.latch_unsignaled)" = "1" ] && chk PASS "debug.sf.latch_unsignaled=1 (zero touch-lag)" || chk FAIL "debug.sf.latch_unsignaled != 1"
     [ "$(getprop debug.sf.enable_gl_backpressure)" = "false" ] && chk PASS "debug.sf.enable_gl_backpressure=false (zero Mali stall)" || chk FAIL "debug.sf.enable_gl_backpressure != false"
     [ "$(getprop debug.hwui.use_gpu_pixel_buffers)" = "false" ] && chk PASS "debug.hwui.use_gpu_pixel_buffers=false (UMA safe)" || chk FAIL "debug.hwui.use_gpu_pixel_buffers != false"
+
+    hw_ren=$(getprop debug.hwui.renderer)
+    ax_ren=$(getprop persist.sys.ax_hwui_renderer)
+    re_ren=$(getprop debug.renderengine.backend)
+    case "${hw_ren}:${ax_ren}:${re_ren}" in
+        *vk*|*vulkan*)
+            chk WARN "SkiaVulkan detected (hwui=${hw_ren}/${ax_ren} re=${re_ren}) — known visual glitches on Mali-G57 r40p0; run: pulsecore-dt render gl"
+            ;;
+        *)
+            chk PASS "Renderer glitch-free SkiaGL (hwui=${hw_ren:-skiagl} re=${re_ren:-skiaglthreaded})"
+            ;;
+    esac
 
     mttl=$(read_node /sys/kernel/mm/lru_gen/min_ttl_ms)
     [ "$mttl" = "0" ] && chk PASS "MGLRU min_ttl_ms=0 (4GB OOM-storm safe)" || chk WARN "MGLRU min_ttl_ms=$mttl (recommend 0 on 4GB)"
