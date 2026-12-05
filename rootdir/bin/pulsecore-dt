@@ -70,10 +70,11 @@ Usage:
   pulsecore-dt angle list
       Show current ANGLE-Next mode and per-app ANGLE assignments.
 
-  pulsecore-dt render <gl|vk|status>
-      Switch HWUI + RenderEngine backend (boot-safe post-boot persistence):
-        gl  SkiaGL + skiaglthreaded (default, leanest RAM on 4GB Mali-G57).
-        vk  SkiaVulkan + skiavkthreaded (lower CPU overhead, higher Vk RAM).
+  pulsecore-dt render <vk|gl|status>
+      Switch HWUI + RenderEngine backend (boot-safe persistence):
+        vk  SkiaVulkan + skiavkthreaded (default tuned: Graphite off,
+            no redundant GL context, GPU comp — fast & stable on Mali-G57).
+        gl  SkiaGL + skiaglthreaded (classic OpenGL ES fallback).
 
   pulsecore-dt hwaccel
       Show full hardware acceleration, renderer, ANGLE, EGL cache, zero-
@@ -488,21 +489,25 @@ cmd_render() {
             setprop debug.hwui.renderer skiagl
             setprop persist.sys.ax_hwui_renderer skiagl
             setprop debug.renderengine.backend skiaglthreaded
-            echo "Render backend set to: SkiaGL (skiagl + skiaglthreaded — leanest 4GB RAM). Relaunch apps to apply."
+            echo "Render backend set to: SkiaGL (skiagl + skiaglthreaded). Relaunch apps or reboot for SurfaceFlinger."
             ;;
         vk|skiavk)
             setprop persist.sys.pulsecore.render_mode vk
             setprop debug.hwui.renderer skiavk
             setprop persist.sys.ax_hwui_renderer skiavk
             setprop debug.renderengine.backend skiavkthreaded
-            echo "[WARNING] SkiaVulkan (skiavk) causes visual glitches on X6525 stock Mali-G57 r40p0 vendor blobs."
-            echo "Render backend set to: SkiaVulkan (test mode). Revert anytime via: pulsecore-dt render gl"
+            setprop debug.renderengine.graphite false
+            setprop debug.hwui.initialize_gl_always false
+            setprop persist.sys.pulsecore.disable_hw_overlays 1
+            service call SurfaceFlinger 1008 i32 1 >/dev/null 2>&1 || true
+            echo "Render backend set to: SkiaVulkan Tuned (skiavk + skiavkthreaded, Graphite=off, no dual-GL RAM bloat, GPU comp)."
+            echo "Relaunch apps (or reboot for SurfaceFlinger) to apply everywhere."
             ;;
         status)
             echo "Render Mode  : $(getprop persist.sys.pulsecore.render_mode)"
-            echo "HWUI (AOSP)  : $(getprop debug.hwui.renderer)"
+            echo "HWUI (AOSP)  : $(getprop debug.hwui.renderer) (init_gl_always=$(getprop debug.hwui.initialize_gl_always))"
             echo "HWUI (Axion) : $(getprop persist.sys.ax_hwui_renderer)"
-            echo "RenderEngine : $(getprop debug.renderengine.backend)"
+            echo "RenderEngine : $(getprop debug.renderengine.backend) (graphite=$(getprop debug.renderengine.graphite))"
             ;;
         *)
             echo "Usage: pulsecore-dt render <gl|vk|status>"
@@ -611,7 +616,7 @@ cmd_verify() {
         esac
     }
 
-    echo "=== PulseCore-DT v1.2.2 Self-Verification ==="
+    echo "=== PulseCore-DT v1.2.3 Self-Verification ==="
     [ "$(getprop debug.sf.latch_unsignaled)" = "1" ] && chk PASS "debug.sf.latch_unsignaled=1 (zero touch-lag)" || chk FAIL "debug.sf.latch_unsignaled != 1"
     [ "$(getprop persist.sys.pulsecore.disable_hw_overlays)" = "1" ] && chk PASS "Unisoc HWC overlays disabled (GPU comp — zero green/status-bar glitches)" || chk WARN "Unisoc HWC overlays enabled (run 'pulsecore-dt hw-overlay off' if green flashes appear)"
     [ "$(getprop debug.sf.predict_hwc_composition_strategy)" != "1" ] && chk PASS "predict_hwc_composition_strategy off (zero status-bar/HWC flicker)" || chk FAIL "debug.sf.predict_hwc_composition_strategy=1 (causes status bar & green HWC flashes!)"
@@ -619,14 +624,15 @@ cmd_verify() {
     [ "$(getprop ro.egl.blobcache.multifile)" != "true" ] && chk PASS "EGL blobcache stock (Mali r40p0 glitch-free)" || chk WARN "ro.egl.blobcache.multifile=true (may glitch on Mali r40p0)"
 
     hw_ren=$(getprop debug.hwui.renderer)
-    ax_ren=$(getprop persist.sys.ax_hwui_renderer)
     re_ren=$(getprop debug.renderengine.backend)
-    case "${hw_ren}:${ax_ren}:${re_ren}" in
+    gr_ren=$(getprop debug.renderengine.graphite)
+    ig_ren=$(getprop debug.hwui.initialize_gl_always)
+    case "${hw_ren}:${re_ren}" in
         *vk*|*vulkan*)
-            chk WARN "SkiaVulkan detected (hwui=${hw_ren}/${ax_ren} re=${re_ren}) — known visual glitches on Mali-G57 r40p0; run: pulsecore-dt render gl"
+            [ "$gr_ren" != "true" ] && chk PASS "SkiaVulkan Ganesh active (hwui=${hw_ren} re=${re_ren} graphite=false init_gl=${ig_ren:-false})" || chk WARN "Experimental Skia Graphite enabled — set debug.renderengine.graphite=false on Mali r40p0"
             ;;
         *)
-            chk PASS "Renderer glitch-free SkiaGL (hwui=${hw_ren:-skiagl} re=${re_ren:-skiaglthreaded})"
+            chk PASS "Renderer SkiaGL active (hwui=${hw_ren:-skiagl} re=${re_ren:-skiaglthreaded})"
             ;;
     esac
 

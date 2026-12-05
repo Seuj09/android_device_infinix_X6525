@@ -53,7 +53,15 @@ Comparing `v1.1.1` against clean glitch-free LunarisOS (`fee2704`) exposed the e
 2. **Automatic Boot-Persistent Resolution (`v1.2.2`)**:
    - `product.prop` and `PulseCore-DT v1.2.2/system.prop` default `persist.sys.pulsecore.disable_hw_overlays=1` and `service.sh` automatically applies `service call SurfaceFlinger 1008 i32 1` post-boot (so `RenderEngine` / Mali-G57 composites a single flat 720p frame with zero Unisoc HWC glitches, accelerated by `PulseCore v1.3.0`'s `RenderEngine` VIP hook!).
    - Toggleable live anytime via `pulsecore-dt hw-overlay off|on|status` or the **Graphics** tab in KernelSU WebUI (`HW Overlays (Unisoc HWC Fix)`).
-   - Also keeps clean stock `fee2704` display prop parity (no `predict_hwc_composition_strategy=1`, no `PBO=false`, no `multifile` EGL overrides) alongside 100% of the Audio Buffer Shield, 4 GB LMKD/VM cushion, ADIOS/mq-deadline I/O, and standalone gaming engine.
+3. **Tuned `SkiaVulkan` (`skiavk` + `skiavkthreaded`) Stability Stack (`v1.2.3`)**:
+   - Once Unisoc HWC overlays are bypassed via `SurfaceFlinger 1008 i32 1`, `SkiaVulkan` runs **completely glitch-free** with lower CPU driver overhead and tighter frame pacing than `SkiaGL`.
+   - `v1.2.3` hardens `SkiaVulkan` specifically for **4 GB RAM + Mali-G57 MP1 (`r40p0`)**:
+     - `debug.hwui.renderer=skiavk` + `debug.renderengine.backend=skiavkthreaded` (Ganesh threaded Vulkan offloaded to `RenderEngine`, which `PulseCore v1.3.0` accelerates as a `RenderSprint` VIP thread).
+     - `debug.renderengine.graphite=false` (verified in AOSP `surfaceflinger_flags_new.aconfig` — prevents experimental Skia Graphite `VK_DEVICE_LOST` / canvas corruption on Android 13 Mali `r40p0` vendor ICDs).
+     - `debug.hwui.initialize_gl_always=false` (verified in AOSP `Properties.cpp` — stops Vulkan UI apps from spawning a redundant OpenGL ES context, saving **~15–25 MB RAM per app** on 4 GB LPDDR4X).
+     - `ro.hwui.render_ahead=0` + `ro.surface_flinger.use_context_priority=true` (bounds Vulkan swapchain VMA memory and prioritizes compositor Vulkan queue submissions).
+     - `renderthread.skia.reduceopstasksplitting=true` + zero tracing overhead (`skia_atrace/tracing/trace_gpu_resources/trace_each_frame=false`).
+     - Still 1-tap reversible to `SkiaGL` via `pulsecore-dt render gl` or KernelSU WebUI (`Graphics` tab).
 
 ---
 

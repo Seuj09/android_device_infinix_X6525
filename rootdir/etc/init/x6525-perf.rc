@@ -206,10 +206,12 @@ on property:persist.sys.pulsecore.angle_mode=off
     setprop debug.angle.feature_overrides_enabled ""
     setprop debug.angle.feature_overrides_disabled ""
 
-# PulseCore-DT v1.2: Boot-safe HWUI renderer preference (applied post-boot / live only)
+# PulseCore-DT v1.2.3: Boot-safe HWUI renderer preference (applied post-boot / live only)
 on property:sys.boot_completed=1 && property:persist.sys.pulsecore.render_mode=vk
     setprop debug.hwui.renderer skiavk
     setprop persist.sys.ax_hwui_renderer skiavk
+    setprop debug.renderengine.graphite false
+    setprop debug.hwui.initialize_gl_always false
 
 on property:sys.boot_completed=1 && property:persist.sys.pulsecore.render_mode=gl
     setprop debug.hwui.renderer skiagl
