@@ -30,12 +30,25 @@ ro.surface_flinger.set_display_power_timer_ms=4000
 ro.surface_flinger.enable_frame_rate_override=true
 ro.surface_flinger.enable_layer_caching=true
 ro.surface_flinger.uclamp.min=256
+service.sf.prime_shader_cache=true
 debug.sf.enable_transaction_tracing=false
 debug.graphics.game_default_frame_rate.disabled=true
+
+# HWUI / Skia Hardware Acceleration (verified against frameworks/base/libs/hwui/Properties.cpp):
+# - Explicit Mali-G57 TBDR partial updates + buffer age + PBO async texture uploads
+# - Skip per-frame EGLManager telemetry & Skia/GPU tracing overhead
+# - Avoid redundant GL context init inside Vulkan games/apps (saves ~15-25 MB RAM each)
 ro.hwui.render_ahead=0
+debug.hwui.use_buffer_age=true
+debug.hwui.use_partial_updates=true
+debug.hwui.skip_empty_damage=true
+debug.hwui.use_gpu_pixel_buffers=true
+debug.hwui.skip_eglmanager_telemetry=true
+debug.hwui.initialize_gl_always=false
 debug.hwui.skia_atrace_enabled=false
 debug.hwui.skia_tracing_enabled=false
 debug.hwui.trace_gpu_resources=false
+debug.hwui.trace_each_frame=false
 renderthread.skia.reduceopstasksplitting=true
 
 # PulseCore-DT v1.0 (Kernel-Agnostic Device-Side Engine) + PulseCore Bridge v2

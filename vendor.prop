@@ -70,8 +70,13 @@ ro.vendor.dts.cfgpath=/vendor/etc/dts/
 ro.vendor.dts.licensepath=/vendor/etc/dts/
 ro.vendor.gpu.boost=1
 debug.renderengine.backend=skiaglthreaded
-debug.sf.latch_unsignaled=1
+# Use smart single-layer auto latching (0 + true) instead of forced Always (1),
+# preventing multi-layer Mali GPU fence stalls when heads-up notifications appear.
+debug.sf.latch_unsignaled=0
 debug.sf.auto_latch_unsignaled=true
+debug.sf.enable_gl_backpressure=true
+debug.sf.predict_hwc_composition_strategy=1
+debug.sf.disable_client_composition_cache=0
 debug.sf.enable_skip_rotation=1
 debug.sf.treat_170m_as_sRGB=1
 ro.surface_flinger.force_hwc_copy_for_virtual_displays=true

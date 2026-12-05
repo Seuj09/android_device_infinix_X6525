@@ -40,6 +40,10 @@ Usage:
   pulsecore-dt blur <darkmoon|full|off>
       Switch RenderEngine blur mode (darkmoon = lightweight Mali-G57 blur).
 
+  pulsecore-dt render <gl|vk>
+      Switch HWUI + RenderEngine backend (gl = SkiaGL default, vk = SkiaVulkan
+      experimental on Mali-G57 Vulkan 1.3; reboot to apply to SurfaceFlinger).
+
   pulsecore-dt game-prep
       One-shot pre-game memory trim (background caches) & live readiness check.
 EOF
@@ -101,7 +105,8 @@ cmd_status() {
     echo "ANGLE Enable : $(getprop debug.angle.feature_overrides_enabled)"
     echo "ANGLE Disable: $(getprop debug.angle.feature_overrides_disabled)"
     echo "Blur Mode    : $(getprop persist.sys.pulsecore.blur_mode) (algo=$(getprop debug.renderengine.blur_algorithm) disabled=$(getprop persist.sysui.disableBlur))"
-    echo "SF Caching   : layer_cache=$(getprop ro.surface_flinger.enable_layer_caching) tx_trace=$(getprop debug.sf.enable_transaction_tracing)"
+    echo "HWUI / RE    : hwui=$(getprop persist.sys.ax_hwui_renderer) re=$(getprop debug.renderengine.backend) egl_mf=$(getprop ro.egl.blobcache.multifile) skip_telem=$(getprop debug.hwui.skip_eglmanager_telemetry)"
+    echo "SF Pipeline  : layer_cache=$(getprop ro.surface_flinger.enable_layer_caching) latch=$(getprop debug.sf.latch_unsignaled)/auto=$(getprop debug.sf.auto_latch_unsignaled) tx_trace=$(getprop debug.sf.enable_transaction_tracing)"
     echo ""
 
     echo "=== Thermals ==="
@@ -259,6 +264,27 @@ cmd_blur() {
     esac
 }
 
+cmd_render() {
+    backend="${1:-}"
+    case "$backend" in
+        gl|skiagl)
+            setprop persist.sys.ax_hwui_renderer skiagl
+            setprop debug.renderengine.backend skiaglthreaded
+            echo "Render backend set to: SkiaGL (skiagl + skiaglthreaded). Reboot for SurfaceFlinger."
+            ;;
+        vk|skiavk)
+            setprop persist.sys.ax_hwui_renderer skiavk
+            setprop debug.renderengine.backend skiavkthreaded
+            echo "Render backend set to: SkiaVulkan (skiavk + skiavkthreaded). Reboot for SurfaceFlinger."
+            ;;
+        *)
+            echo "Current: hwui=$(getprop persist.sys.ax_hwui_renderer) re=$(getprop debug.renderengine.backend)"
+            echo "Usage: pulsecore-dt render <gl|vk>"
+            return 1
+            ;;
+    esac
+}
+
 cmd_game_prep() {
     echo "PulseCore-DT: trimming background caches for clean 4GB gaming headroom..."
     am kill-all >/dev/null 2>&1 || true
@@ -282,6 +308,10 @@ case "${1:-}" in
     blur)
         shift
         cmd_blur "${1:-}"
+        ;;
+    render)
+        shift
+        cmd_render "${1:-}"
         ;;
     game-prep)
         cmd_game_prep
