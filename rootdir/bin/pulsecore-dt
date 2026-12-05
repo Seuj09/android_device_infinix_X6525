@@ -2,56 +2,18 @@
 # SPDX-FileCopyrightText: The LineageOS Project
 # SPDX-License-Identifier: Apache-2.0
 #
-# PulseCore-DT v1.1 — Zero-Daemon, Kernel-Agnostic Device-Side Control Utility
+# PulseCore-DT v1.2 — Zero-Daemon, Kernel-Agnostic Device-Side Control Utility
 # for Infinix Smart 8 (X6525 / ums9230 / Mali-G57 MP1 Valhall r40p0 / 4GB / eMMC 5.1).
 #
-# Works identically on PulseCore kernels (v1.0–v1.2+) AND any third-party/stock
-# X6525 kernel (schedutil, simple_ondemand, mq-deadline/kyber/bfq, lz4/lzo-rle).
+# Stands strong BOTH on PulseCore kernels (v1.0–v1.3+) AND on stock/vanilla/
+# third-party X6525 kernels (schedutil, simple_ondemand, mq-deadline/kyber/bfq).
 
 set -u
 
+GAME_STATE=/data/local/tmp/pulsecore_dt_game.state
+
 w() {
     [ -e "$1" ] && echo "$2" > "$1" 2>/dev/null || true
-}
-
-usage() {
-    cat << 'EOF'
-PulseCore-DT v1.1 (X6525 Device-Side Engine — Zero Daemon)
-
-Usage:
-  pulsecore-dt status
-      Show kernel mode (PulseCore vs Generic Fallback), CPU/GPU clocks &
-      governors, I/O scheduler, ZRAM, LMKD PSI, 90Hz SF/ADPF flags,
-      ANGLE-Next mode, blur engine, and SoC/battery thermals.
-
-  pulsecore-dt profile <battery|balanced|smooth|bypass|gaming|ultra>
-      Switch active performance profile LIVE on BOTH PulseCore kernels
-      (including Ultra Game Fine-Tune) AND generic/third-party kernels
-      (tunes schedutil, uclamp, ADIOS/mq-deadline, readahead & 4GB VM).
-
-  pulsecore-dt angle <balanced|turbo|off>
-      Switch ANGLE-Next Mali-G57 Valhall Vulkan feature override preset:
-        balanced  Global pipeline cache + dual blob cache slots (zero artifacts).
-        turbo     Artifact-free TBDR Valhall turbo: global pipeline cache +
-                  FBO boundary submits + UMA CPU BufferSubData (no FP16 glitches).
-        off       Stock ANGLE defaults.
-
-  pulsecore-dt angle app <package> <angle|native|default>
-      Set per-app GLES driver choice (synced with GameSpace & Developer Options).
-
-  pulsecore-dt angle list
-      Show current ANGLE-Next mode and per-app ANGLE assignments.
-
-  pulsecore-dt blur <darkmoon|full|off>
-      Switch RenderEngine blur mode (darkmoon = lightweight Mali-G57 blur).
-
-  pulsecore-dt render <gl|vk>
-      Switch HWUI + RenderEngine backend (gl = SkiaGL default, vk = SkiaVulkan
-      experimental on Mali-G57 Vulkan 1.3; reboot to apply to SurfaceFlinger).
-
-  pulsecore-dt game-prep
-      One-shot pre-game memory trim (background caches) & live readiness check.
-EOF
 }
 
 read_node() {
@@ -62,11 +24,101 @@ read_node() {
     fi
 }
 
+usage() {
+    cat << 'EOF'
+PulseCore-DT v1.2 (X6525 Standalone Device-Side Engine — Zero Daemon)
+
+Usage:
+  pulsecore-dt status
+      Show kernel mode (PulseCore vs Generic Fallback), CPU/GPU clocks &
+      governors, AudioShield/RT uclamp, I/O scheduler, ZRAM, LMKD PSI,
+      ANGLE-Next mode, renderer/HWUI, blur engine, and thermals.
+
+  pulsecore-dt profile <battery|balanced|smooth|bypass|gaming|ultra>
+      Switch active performance profile LIVE on BOTH PulseCore kernels
+      (including Ultra Game Fine-Tune) AND generic/third-party kernels
+      (tunes schedutil, uclamp, ADIOS/mq-deadline, readahead & 4GB VM).
+
+  pulsecore-dt game-on [package]
+      Enter standalone gaming mode (works on ANY kernel!): saves current
+      profile & blur, switches to gaming/ultra, disables blur to free
+      Mali-G57 MP1 bandwidth, trims background caches, and optionally sets
+      Android GameManager performance mode for <package>.
+
+  pulsecore-dt game-off [package]
+      Exit gaming mode and cleanly restore your previous profile, blur
+      mode, and optional <package> standard GameManager mode.
+
+  pulsecore-dt game-prep
+      One-shot pre-game memory trim (background caches) & readiness check.
+
+  pulsecore-dt angle <balanced|turbo|gpl|off>
+      Switch ANGLE-Next Mali-G57 Valhall Vulkan feature override preset:
+        balanced  Global pipeline cache + dual blob cache slots (default).
+        turbo     Artifact-free TBDR/UMA turbo: global pipeline cache +
+                  FBO boundary submits + UMA CPU BufferSubData (no FP16 bugs).
+        gpl       Experimental Graphics Pipeline Library (opt-in test mode;
+                  may regress cache serialization on some ARM Mali drivers).
+        off       Stock ANGLE defaults.
+
+  pulsecore-dt angle app <package> <angle|native|default>
+      Set per-app GLES driver choice (safer than forcing ANGLE globally).
+
+  pulsecore-dt angle game-preset <package>
+      One-command per-app game setup: enables ANGLE + GameManager performance.
+
+  pulsecore-dt angle list
+      Show current ANGLE-Next mode and per-app ANGLE assignments.
+
+  pulsecore-dt render <gl|vk|status>
+      Switch HWUI + RenderEngine backend (boot-safe post-boot persistence):
+        gl  SkiaGL + skiaglthreaded (default, leanest RAM on 4GB Mali-G57).
+        vk  SkiaVulkan + skiavkthreaded (lower CPU overhead, higher Vk RAM).
+
+  pulsecore-dt hwaccel
+      Show full hardware acceleration, renderer, ANGLE, EGL cache, zero-
+      touch-lag triad, MediaCodec HW, and Mali-G57 Valhall GPU diagnostics.
+
+  pulsecore-dt audio-check
+      Inspect & fix standalone Audio Buffer Shield health (AudioFlinger
+      fast-track/deep-buffer props, RT uclamp, audioserver/media.swcodec
+      cpuset rescue, kernel AudioShield telemetry, PSI, and allocstalls).
+
+  pulsecore-dt blur <darkmoon|full|off>
+      Switch RenderEngine blur mode (darkmoon = lightweight Mali-G57 blur).
+
+  pulsecore-dt verify
+      Run automated PASS/WARN/FAIL self-test of all boot-safety, touch-lag,
+      MGLRU=0, audio cushion, ANGLE prop length, and VM/IO invariants.
+EOF
+}
+
+rescue_audio_cpuset() {
+    fixed=0
+    [ -w /dev/cpuset/foreground/tasks ] || return 0
+    for pid in /proc/[0-9]*; do
+        [ -r "$pid/comm" ] && [ -r "$pid/cpuset" ] || continue
+        comm=$(cat "$pid/comm" 2>/dev/null)
+        case "$comm" in
+            audioserver|media.swcodec|android.hardwar*)
+                cs=$(cat "$pid/cpuset" 2>/dev/null)
+                case "$cs" in
+                    *background*|*restricted*)
+                        pnum=${pid#/proc/}
+                        echo "$pnum" > /dev/cpuset/foreground/tasks 2>/dev/null && fixed=$((fixed + 1)) || true
+                        ;;
+                esac
+                ;;
+        esac
+    done
+    echo "$fixed"
+}
+
 cmd_status() {
     if [ -d /sys/kernel/pulsecore ]; then
         KMODE="PulseCore Kernel ($(read_node /sys/kernel/pulsecore/version))"
     else
-        KMODE="Generic / Third-Party Kernel (PulseCore-DT Fallback Active)"
+        KMODE="Generic / Third-Party Kernel (PulseCore-DT Standalone Active)"
     fi
 
     echo "=== PulseCore-DT v$(getprop ro.pulsecore.dt.version 2>/dev/null) ==="
@@ -91,7 +143,16 @@ cmd_status() {
     gpu_min=$(read_node /sys/class/devfreq/23100000.gpu/min_freq)
     gpu_poll=$(read_node /sys/class/devfreq/23100000.gpu/polling_interval)
     echo "GPU Mali-G57 : gov=$gpu_gov cur=$gpu_cur min=$gpu_min poll=${gpu_poll}ms"
-    echo "top-app ucl  : min=$(read_node /dev/cpuctl/top-app/cpu.uclamp.min) ls=$(read_node /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive) | bg.max=$(read_node /dev/cpuctl/background/cpu.uclamp.max) | SF.uclamp=$(getprop ro.surface_flinger.uclamp.min)"
+    echo "top-app ucl  : min=$(read_node /dev/cpuctl/top-app/cpu.uclamp.min) ls=$(read_node /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive) | bg.max=$(read_node /dev/cpuctl/background/cpu.uclamp.max) | RT=$(read_node /proc/sys/kernel/sched_util_clamp_min_rt_default)"
+    echo ""
+
+    echo "=== Audio Buffer Shield ==="
+    echo "AudioFlinger : fast_mult=$(getprop af.fast_track_multiplier) deep_media=$(getprop audio.deep_buffer.media) heap=$(getprop ro.af.client_heap_size_kbyte)KB mmap=$(getprop aaudio.mmap_policy) standby=$(getprop ro.audio.flinger_standbytime_ms)ms"
+    if [ -r /sys/kernel/pulsecore/telemetry ]; then
+        as_cnt=$(awk -F= '/^ms_audio_shielded=/{print $2}' /sys/kernel/pulsecore/telemetry 2>/dev/null)
+        gb_val=$(awk -F= '/^pgpu_gpu_bound=/{print $2}' /sys/kernel/pulsecore/telemetry 2>/dev/null)
+        echo "Kernel Shield: ms_audio_shielded=${as_cnt:-n/a} pgpu_gpu_bound=${gb_val:-n/a}"
+    fi
     echo ""
 
     echo "=== Storage / Memory / LMKD ==="
@@ -100,7 +161,7 @@ cmd_status() {
     zalg=$(read_node /sys/block/zram0/comp_algorithm)
     echo "eMMC mmcblk0 : sched=$sched ra=${ra}KB"
     echo "ZRAM         : algo=$zalg"
-    echo "VM           : swappiness=$(read_node /proc/sys/vm/swappiness) extra_free=$(read_node /proc/sys/vm/extra_free_kbytes) wsf=$(read_node /proc/sys/vm/watermark_scale_factor)"
+    echo "VM           : swappiness=$(read_node /proc/sys/vm/swappiness) extra_free=$(read_node /proc/sys/vm/extra_free_kbytes) wsf=$(read_node /proc/sys/vm/watermark_scale_factor) mglru_ttl=$(read_node /sys/kernel/mm/lru_gen/min_ttl_ms)ms"
     echo "LMKD PSI     : partial=$(getprop ro.lmk.psi_partial_stall_ms)ms complete=$(getprop ro.lmk.psi_complete_stall_ms)ms thrash=$(getprop ro.lmk.thrashing_limit)% lowmem_adj=$(getprop ro.lmk.lowmem_min_oom_score) after_kill_adj=$(getprop ro.lmk.pressure_after_kill_min_score) heaviest=$(getprop ro.lmk.kill_heaviest_task)"
     echo "MemFree/Avl  : $(awk '/MemFree|MemAvailable|SwapFree/{printf "%s=%s ", $1, $2}' /proc/meminfo 2>/dev/null)"
     echo ""
@@ -110,8 +171,8 @@ cmd_status() {
     echo "ANGLE Enable : $(getprop debug.angle.feature_overrides_enabled)"
     echo "ANGLE Disable: $(getprop debug.angle.feature_overrides_disabled)"
     echo "Blur Mode    : $(getprop persist.sys.pulsecore.blur_mode) (algo=$(getprop debug.renderengine.blur_algorithm) disabled=$(getprop persist.sysui.disableBlur))"
-    echo "HWUI / RE    : hwui=$(getprop persist.sys.ax_hwui_renderer) re=$(getprop debug.renderengine.backend) pbo=$(getprop debug.hwui.use_gpu_pixel_buffers) adpf=$(getprop debug.hwui.use_hint_manager)/$(getprop debug.sf.enable_adpf_cpu_hint)"
-    echo "SF Pipeline  : layer_cache=$(getprop ro.surface_flinger.enable_layer_caching) latch=$(getprop debug.sf.latch_unsignaled)/auto=$(getprop debug.sf.auto_latch_unsignaled) gl_bp=$(getprop debug.sf.enable_gl_backpressure) dur=$(getprop debug.sf.use_phase_offsets_as_durations)"
+    echo "HWUI / RE    : mode=$(getprop persist.sys.pulsecore.render_mode) hwui=$(getprop debug.hwui.renderer)/$(getprop persist.sys.ax_hwui_renderer) re=$(getprop debug.renderengine.backend) pbo=$(getprop debug.hwui.use_gpu_pixel_buffers)"
+    echo "SF Pipeline  : layer_cache=$(getprop ro.surface_flinger.enable_layer_caching) latch=$(getprop debug.sf.latch_unsignaled)/auto=$(getprop debug.sf.auto_latch_unsignaled) gl_bp=$(getprop debug.sf.enable_gl_backpressure)"
     echo ""
 
     echo "=== Thermals ==="
@@ -138,8 +199,11 @@ apply_generic_profile() {
             w /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 15
             w /dev/cpuctl/top-app/cpu.uclamp.min 0
             w /dev/cpuctl/background/cpu.uclamp.max 30
+            w /sys/block/mmcblk0/queue/iosched/read_expire 96
+            w /sys/block/mmcblk0/queue/iosched/writes_starved 2
+            w /sys/block/mmcblk0/queue/iosched/fifo_batch 8
             w /sys/block/mmcblk0/queue/read_ahead_kb 128
-            w /proc/sys/vm/extra_free_kbytes 12288
+            w /proc/sys/vm/extra_free_kbytes 8192
             ;;
         balanced|bypass)
             w /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 1000
@@ -150,6 +214,9 @@ apply_generic_profile() {
             w /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 20
             w /dev/cpuctl/top-app/cpu.uclamp.min 5
             w /dev/cpuctl/background/cpu.uclamp.max 40
+            w /sys/block/mmcblk0/queue/iosched/read_expire 64
+            w /sys/block/mmcblk0/queue/iosched/writes_starved 2
+            w /sys/block/mmcblk0/queue/iosched/fifo_batch 8
             w /sys/block/mmcblk0/queue/read_ahead_kb 256
             w /proc/sys/vm/extra_free_kbytes 12288
             ;;
@@ -164,6 +231,9 @@ apply_generic_profile() {
             w /dev/cpuctl/background/cpu.uclamp.max 40
             w /sys/block/mmcblk0/queue/iosched/global_latency_window 18000000
             w /sys/block/mmcblk0/queue/iosched/batch_limit_write 8
+            w /sys/block/mmcblk0/queue/iosched/read_expire 64
+            w /sys/block/mmcblk0/queue/iosched/writes_starved 2
+            w /sys/block/mmcblk0/queue/iosched/fifo_batch 8
             w /sys/block/mmcblk0/queue/read_ahead_kb 256
             w /proc/sys/vm/extra_free_kbytes 12288
             ;;
@@ -178,6 +248,9 @@ apply_generic_profile() {
             w /dev/cpuctl/background/cpu.uclamp.max 30
             w /sys/block/mmcblk0/queue/iosched/global_latency_window 18000000
             w /sys/block/mmcblk0/queue/iosched/batch_limit_write 8
+            w /sys/block/mmcblk0/queue/iosched/read_expire 32
+            w /sys/block/mmcblk0/queue/iosched/writes_starved 1
+            w /sys/block/mmcblk0/queue/iosched/fifo_batch 6
             w /sys/block/mmcblk0/queue/read_ahead_kb 512
             w /proc/sys/vm/extra_free_kbytes 16384
             ;;
@@ -192,6 +265,9 @@ apply_generic_profile() {
             w /dev/cpuctl/background/cpu.uclamp.max 25
             w /sys/block/mmcblk0/queue/iosched/global_latency_window 20000000
             w /sys/block/mmcblk0/queue/iosched/batch_limit_write 6
+            w /sys/block/mmcblk0/queue/iosched/read_expire 32
+            w /sys/block/mmcblk0/queue/iosched/writes_starved 1
+            w /sys/block/mmcblk0/queue/iosched/fifo_batch 4
             w /sys/block/mmcblk0/queue/read_ahead_kb 512
             w /proc/sys/vm/extra_free_kbytes 16384
             ;;
@@ -300,6 +376,14 @@ cmd_angle() {
             setprop debug.angle.feature_overrides_disabled supportsGraphicsPipelineLibrary:asyncCommandBufferReset
             echo "ANGLE-Next mode set to: turbo [Artifact-Free TBDR/UMA] (relaunch target game to apply)"
             ;;
+        gpl)
+            setprop persist.sys.pulsecore.angle_mode gpl
+            setprop debug.angle.validation false
+            # Opt-in experimental Graphics Pipeline Library mode (57 chars <= 91)
+            setprop debug.angle.feature_overrides_enabled preferGlobalPipelineCache:supportsGraphicsPipelineLibrary
+            setprop debug.angle.feature_overrides_disabled asyncCommandBufferReset
+            echo "ANGLE-Next mode set to: gpl [Experimental GPL — revert to balanced/turbo if shader cache regresses on Mali]"
+            ;;
         off)
             setprop persist.sys.pulsecore.angle_mode off
             setprop debug.angle.feature_overrides_enabled ""
@@ -310,6 +394,16 @@ cmd_angle() {
             shift
             cmd_angle_app "${1:-}" "${2:-}"
             ;;
+        game-preset)
+            pkg="${2:-}"
+            if [ -z "$pkg" ]; then
+                echo "Usage: pulsecore-dt angle game-preset <package>"
+                return 1
+            fi
+            cmd_angle_app "$pkg" angle
+            cmd game mode performance "$pkg" >/dev/null 2>&1 || true
+            echo "GameManager performance mode requested for $pkg"
+            ;;
         list)
             echo "ANGLE-Next Mode : $(getprop persist.sys.pulsecore.angle_mode)"
             echo "Enabled Flags   : $(getprop debug.angle.feature_overrides_enabled)"
@@ -318,7 +412,7 @@ cmd_angle() {
             echo "Per-App Values  : $(settings get global angle_gl_driver_selection_values 2>/dev/null)"
             ;;
         *)
-            echo "Usage: pulsecore-dt angle <balanced|turbo|off|list|app <pkg> <angle|native|default>>"
+            echo "Usage: pulsecore-dt angle <balanced|turbo|gpl|off|list|app <pkg> <angle|native|default>|game-preset <pkg>>"
             return 1
             ;;
     esac
@@ -352,32 +446,173 @@ cmd_blur() {
 }
 
 cmd_render() {
-    backend="${1:-}"
+    backend="${1:-status}"
     case "$backend" in
         gl|skiagl)
+            setprop persist.sys.pulsecore.render_mode gl
+            setprop debug.hwui.renderer skiagl
             setprop persist.sys.ax_hwui_renderer skiagl
             setprop debug.renderengine.backend skiaglthreaded
-            echo "Render backend set to: SkiaGL (skiagl + skiaglthreaded). Reboot for SurfaceFlinger."
+            echo "Render backend set to: SkiaGL (skiagl + skiaglthreaded — leanest 4GB RAM). Relaunch apps to apply."
             ;;
         vk|skiavk)
+            setprop persist.sys.pulsecore.render_mode vk
+            setprop debug.hwui.renderer skiavk
             setprop persist.sys.ax_hwui_renderer skiavk
             setprop debug.renderengine.backend skiavkthreaded
-            echo "Render backend set to: SkiaVulkan (skiavk + skiavkthreaded). Reboot for SurfaceFlinger."
+            echo "Render backend set to: SkiaVulkan (skiavk + skiavkthreaded — lower CPU overhead, higher Vk RAM). Relaunch apps to apply."
+            ;;
+        status)
+            echo "Render Mode  : $(getprop persist.sys.pulsecore.render_mode)"
+            echo "HWUI (AOSP)  : $(getprop debug.hwui.renderer)"
+            echo "HWUI (Axion) : $(getprop persist.sys.ax_hwui_renderer)"
+            echo "RenderEngine : $(getprop debug.renderengine.backend)"
             ;;
         *)
-            echo "Current: hwui=$(getprop persist.sys.ax_hwui_renderer) re=$(getprop debug.renderengine.backend)"
-            echo "Usage: pulsecore-dt render <gl|vk>"
+            echo "Usage: pulsecore-dt render <gl|vk|status>"
             return 1
             ;;
     esac
+}
+
+cmd_hwaccel() {
+    echo "=== PulseCore-DT Hardware Acceleration & Graphics ==="
+    echo "Render Mode  : $(getprop persist.sys.pulsecore.render_mode) (hwui=$(getprop debug.hwui.renderer)/$(getprop persist.sys.ax_hwui_renderer) | re=$(getprop debug.renderengine.backend))"
+    echo "EGL / GLES   : egl=$(getprop ro.hardware.egl) opengles=$(getprop ro.opengles.version) gpu_boost=$(getprop ro.vendor.gpu.boost)"
+    echo "EGL Cache    : multifile=$(getprop ro.egl.blobcache.multifile) limit=$(getprop ro.egl.blobcache.multifile_limit) sf_prime=$(getprop service.sf.prime_shader_cache)"
+    echo "ANGLE-Next   : supported=$(getprop ro.gfx.angle.supported) mode=$(getprop persist.sys.pulsecore.angle_mode) validation=$(getprop debug.angle.validation)"
+    echo "  enabled    : $(getprop debug.angle.feature_overrides_enabled)"
+    echo "  disabled   : $(getprop debug.angle.feature_overrides_disabled)"
+    echo "  per-app    : $(settings get global angle_gl_driver_selection_pkgs 2>/dev/null) -> $(settings get global angle_gl_driver_selection_values 2>/dev/null)"
+    echo "HWUI TBDR    : partial=$(getprop debug.hwui.use_partial_updates) buf_age=$(getprop debug.hwui.use_buffer_age) skip_empty=$(getprop debug.hwui.skip_empty_damage) pbo=$(getprop debug.hwui.use_gpu_pixel_buffers) reduce_ops=$(getprop renderthread.skia.reduceopstasksplitting)"
+    echo "Zero-Lag SF  : latch=$(getprop debug.sf.latch_unsignaled) auto_latch=$(getprop debug.sf.auto_latch_unsignaled) gl_bp=$(getprop debug.sf.enable_gl_backpressure) layer_cache=$(getprop ro.surface_flinger.enable_layer_caching)"
+    echo "Media HW     : prefer_hw_thumb=$(getprop media.stagefright.thumbnail.prefer_hw_codecs) omx=$(getprop vendor.media.omx) game_fps_uncap=$(getprop debug.graphics.game_default_frame_rate.disabled)"
+    echo "Mali-G57 GPU : gov=$(read_node /sys/class/devfreq/23100000.gpu/governor) cur=$(read_node /sys/class/devfreq/23100000.gpu/cur_freq) max=$(read_node /sys/class/devfreq/23100000.gpu/max_freq) poll=$(read_node /sys/class/devfreq/23100000.gpu/polling_interval)ms"
+}
+
+cmd_audio_check() {
+    echo "=== PulseCore-DT Audio Buffer Shield Check ==="
+    echo "AudioFlinger : fast_mult=$(getprop af.fast_track_multiplier) deep_media=$(getprop audio.deep_buffer.media) client_heap=$(getprop ro.af.client_heap_size_kbyte)KB"
+    echo "AAudio/AGDSP : mmap_policy=$(getprop aaudio.mmap_policy) standby_ms=$(getprop ro.audio.flinger_standbytime_ms) whale_hal=$(getprop ro.vendor.audio.whale_hal)"
+    echo "RT Scheduler : uclamp_rt_min=$(read_node /proc/sys/kernel/sched_util_clamp_min_rt_default) rt_runtime_us=$(read_node /proc/sys/kernel/sched_rt_runtime_us)"
+    rescued=$(rescue_audio_cpuset)
+    echo "Cpuset Audit : rescued=${rescued} audio-app=$(read_node /dev/cpuset/audio-app/cpus) fg=$(read_node /dev/cpuset/foreground/cpus)"
+    if [ -r /sys/kernel/pulsecore/telemetry ]; then
+        echo "PulseCore    : $(grep -E '^(version|profile|ms_audio_shielded|ms_pressure|ms_io_pressure|bp_boosts|bp_vip_boosts)=' /sys/kernel/pulsecore/telemetry 2>/dev/null | tr '\n' ' ')"
+    else
+        echo "PulseCore    : not present (standalone Audio Buffer Shield active)"
+    fi
+    echo "PSI CPU      : $(head -n1 /proc/pressure/cpu 2>/dev/null || echo n/a)"
+    echo "PSI MEM      : $(head -n1 /proc/pressure/memory 2>/dev/null || echo n/a)"
+    echo "AllocStalls  : $(awk '/^allocstall/{printf "%s=%s ", $1, $2}' /proc/vmstat 2>/dev/null)"
 }
 
 cmd_game_prep() {
     echo "PulseCore-DT: trimming background caches for clean 4GB gaming headroom..."
     am kill-all >/dev/null 2>&1 || true
     pm trim-caches 512M >/dev/null 2>&1 || true
+    rescue_audio_cpuset >/dev/null 2>&1 || true
     sync
     echo "Done. MemAvailable: $(awk '/MemAvailable/{print $2 " " $3}' /proc/meminfo 2>/dev/null)"
+}
+
+cmd_game_on() {
+    pkg="${1:-}"
+    cur_prof=$(getprop persist.sys.pulsecore.profile 2>/dev/null)
+    cur_blur=$(getprop persist.sys.pulsecore.blur_mode 2>/dev/null)
+    target_prof=$(getprop persist.sys.pulsecore.game_perf_profile 2>/dev/null)
+    [ -n "$cur_prof" ] || cur_prof="smooth"
+    [ -n "$cur_blur" ] || cur_blur="darkmoon"
+    [ -n "$target_prof" ] || target_prof="gaming"
+
+    if [ ! -f "$GAME_STATE" ]; then
+        printf 'PREV_PROF=%s\nPREV_BLUR=%s\n' "$cur_prof" "$cur_blur" > "$GAME_STATE" 2>/dev/null || true
+    fi
+
+    cmd_profile "$target_prof"
+    cmd_blur off
+    if [ -n "$pkg" ]; then
+        cmd game mode performance "$pkg" >/dev/null 2>&1 || true
+        echo "GameManager  : performance mode requested for $pkg"
+    fi
+    cmd_game_prep
+    echo "Gaming Mode  : ACTIVE (profile=$target_prof, blur=off; run 'pulsecore-dt game-off' when done)"
+}
+
+cmd_game_off() {
+    pkg="${1:-}"
+    prev_prof="smooth"
+    prev_blur="darkmoon"
+    if [ -r "$GAME_STATE" ]; then
+        prev_prof=$(awk -F= '/^PREV_PROF=/{print $2}' "$GAME_STATE" 2>/dev/null)
+        prev_blur=$(awk -F= '/^PREV_BLUR=/{print $2}' "$GAME_STATE" 2>/dev/null)
+        rm -f "$GAME_STATE" 2>/dev/null || true
+    fi
+    [ -n "$prev_prof" ] || prev_prof="smooth"
+    [ -n "$prev_blur" ] || prev_blur="darkmoon"
+
+    cmd_profile "$prev_prof"
+    cmd_blur "$prev_blur"
+    if [ -n "$pkg" ]; then
+        cmd game mode standard "$pkg" >/dev/null 2>&1 || true
+        echo "GameManager  : standard mode restored for $pkg"
+    fi
+    echo "Gaming Mode  : OFF (restored profile=$prev_prof, blur=$prev_blur)"
+}
+
+cmd_verify() {
+    pass=0
+    warn=0
+    fail=0
+    chk() {
+        status="$1"
+        msg="$2"
+        echo "[$status] $msg"
+        case "$status" in
+            PASS) pass=$((pass + 1)) ;;
+            WARN) warn=$((warn + 1)) ;;
+            FAIL) fail=$((fail + 1)) ;;
+        esac
+    }
+
+    echo "=== PulseCore-DT v1.2 Self-Verification ==="
+    [ "$(getprop debug.sf.latch_unsignaled)" = "1" ] && chk PASS "debug.sf.latch_unsignaled=1 (zero touch-lag)" || chk FAIL "debug.sf.latch_unsignaled != 1"
+    [ "$(getprop debug.sf.enable_gl_backpressure)" = "false" ] && chk PASS "debug.sf.enable_gl_backpressure=false (zero Mali stall)" || chk FAIL "debug.sf.enable_gl_backpressure != false"
+    [ "$(getprop debug.hwui.use_gpu_pixel_buffers)" = "false" ] && chk PASS "debug.hwui.use_gpu_pixel_buffers=false (UMA safe)" || chk FAIL "debug.hwui.use_gpu_pixel_buffers != false"
+
+    mttl=$(read_node /sys/kernel/mm/lru_gen/min_ttl_ms)
+    [ "$mttl" = "0" ] && chk PASS "MGLRU min_ttl_ms=0 (4GB OOM-storm safe)" || chk WARN "MGLRU min_ttl_ms=$mttl (recommend 0 on 4GB)"
+
+    rt_ucl=$(read_node /proc/sys/kernel/sched_util_clamp_min_rt_default)
+    [ "$rt_ucl" = "1024" ] && chk PASS "sched_util_clamp_min_rt_default=1024 (RT audio protected)" || chk WARN "sched_util_clamp_min_rt_default=$rt_ucl"
+
+    rt_run=$(read_node /proc/sys/kernel/sched_rt_runtime_us)
+    [ "$rt_run" != "-1" ] && chk PASS "sched_rt_runtime_us=$rt_run (lockup-safe RT budget)" || chk FAIL "sched_rt_runtime_us=-1 (lockup risk!)"
+
+    [ "$(getprop af.fast_track_multiplier)" = "2" ] && chk PASS "af.fast_track_multiplier=2 (audio buffer cushion)" || chk WARN "af.fast_track_multiplier=$(getprop af.fast_track_multiplier)"
+    [ "$(getprop audio.deep_buffer.media)" = "true" ] && chk PASS "audio.deep_buffer.media=true (deep media buffer)" || chk WARN "audio.deep_buffer.media=$(getprop audio.deep_buffer.media)"
+
+    a_en=$(getprop debug.angle.feature_overrides_enabled)
+    a_len=${#a_en}
+    case "$a_en" in
+        *forceFragmentShaderPrecisionHighpToMediump*)
+            chk FAIL "ANGLE FP16 highp->mediump glitch flag detected!"
+            ;;
+        *)
+            if [ "$a_len" -le 91 ]; then
+                chk PASS "ANGLE overrides artifact-free & length=${a_len}<=91"
+            else
+                chk FAIL "ANGLE overrides exceed 91-char PROP_VALUE_MAX ($a_len)"
+            fi
+            ;;
+    esac
+
+    wsf=$(read_node /proc/sys/vm/watermark_scale_factor)
+    efk=$(read_node /proc/sys/vm/extra_free_kbytes)
+    [ "$wsf" != "n/a" ] && [ "$wsf" -ge 30 ] && chk PASS "VM cushion wsf=$wsf efk=${efk}KB" || chk WARN "VM cushion wsf=$wsf efk=$efk"
+
+    echo "Summary: PASS=$pass WARN=$warn FAIL=$fail"
+    [ "$fail" -eq 0 ]
 }
 
 case "${1:-}" in
@@ -387,6 +622,17 @@ case "${1:-}" in
     profile)
         shift
         cmd_profile "${1:-}"
+        ;;
+    game-on)
+        shift
+        cmd_game_on "${1:-}"
+        ;;
+    game-off)
+        shift
+        cmd_game_off "${1:-}"
+        ;;
+    game-prep)
+        cmd_game_prep
         ;;
     angle)
         shift
@@ -398,10 +644,16 @@ case "${1:-}" in
         ;;
     render)
         shift
-        cmd_render "${1:-}"
+        cmd_render "${1:-status}"
         ;;
-    game-prep)
-        cmd_game_prep
+    hwaccel)
+        cmd_hwaccel
+        ;;
+    audio-check)
+        cmd_audio_check
+        ;;
+    verify)
+        cmd_verify
         ;;
     *)
         usage

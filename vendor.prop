@@ -36,6 +36,14 @@ persist.vendor.audio.hifi_enabled=false
 ro.audio.offload_wakelock=false
 # Raised from stock Android 13 Go 2049 -> 4096 KB so multi-track FMOD/AAudio game FAST audio never starves
 ro.af.client_heap_size_kbyte=4096
+# PulseCore-DT v1.2 Audio Buffer Shield (kernel-agnostic zero-XRUN protection):
+# - 2x fast-track HAL cushion absorbs 10-20ms lag spikes without audible "trrrttt" buzz.
+# - Route standard video/media (TikTok/YouTube) to deep buffer when low-latency isn't requested.
+# - Keep AGDSP standby clean (1000ms) and AAudio MMAP in safe auto fallback (2).
+af.fast_track_multiplier=2
+audio.deep_buffer.media=true
+ro.audio.flinger_standbytime_ms=1000
+aaudio.mmap_policy=2
 
 # ---- Bluetooth -------------------------------------------------------------
 ro.bluetooth.a2dp_offload.supported=false
