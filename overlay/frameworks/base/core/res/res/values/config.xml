@@ -34,6 +34,12 @@
     <!-- 3.5mm Audio Jack: Unisoc SC2730 reports jack insert via evdev input switch (SW_HEADPHONE_INSERT) -->
     <bool name="config_useDevInputEventForAudioJack">true</bool>
 
+    <!-- 4 GB RAM / Linux 5.4 ActivityManager tuning (kernel-agnostic):
+         Cap unfrozen cached processes (AOSP 16 defaults to 128) and disable periodic
+         /proc/smaps_rollup PSS walks (uses O(1) RSS instead, avoiding mmap_sem stalls). -->
+    <integer name="config_customizedMaxCachedProcesses">24</integer>
+    <bool name="config_am_disablePssProfiling">true</bool>
+
     <!-- PinnerService: lock hot AOT framework/UI native code in RAM (~35MB) to prevent eMMC page-faults -->
     <string-array name="config_defaultPinnerServiceFiles" translatable="false">
         <item>"/system/framework/arm64/boot-framework.oat"</item>

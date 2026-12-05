@@ -243,26 +243,29 @@ ro.vendor.media.wfd.resolution=2
 drm.service.enabled=true
 
 # ---- Power / LMK / ZRAM ----------------------------------------------------
-ro.lmk.critical_upgrade=true
-ro.lmk.kill_heaviest_task=false
-ro.lmk.upgrade_pressure=60
-ro.lmk.downgrade_pressure=80
-ro.lmk.filecache_min_kb=65536
-ro.lmk.kill_timeout_ms=100
-# Protect foreground (0), perceptible (200), home (600), and recent apps (700-899),
-# while letting lmkd trim idle cached apps (900-999) before Mali/direct-reclaim hangs.
-ro.lmk.lowmem_min_oom_score=900
+# 4 GB LPDDR4X + eMMC 5.1 AOSP 16 PSI lmkd tuning (verified against system/memory/lmkd):
+# - Catch file-cache thrashing (35%) and ZRAM saturation (15% free) early with
+#   kill_heaviest_task=true and lowmem_min_oom_score=701 (cached/idle apps) BEFORE
+#   direct-reclaim freezes starve audio DMA ("trrrttt" buzz) or trigger critical kills.
+# - Use AOSP 700ms complete-stall threshold (300ms caused premature critical kills)
+#   and pressure_after_kill_min_score=201 so post-kill cycles never cascade down to
+#   foreground (0), visible (100), or perceptible (200) apps (e.g. TikTok / games).
+ro.lmk.use_psi=true
 ro.lmk.psi_partial_stall_ms=70
-ro.lmk.psi_complete_stall_ms=300
-ro.lmk.direct_reclaim_threshold_ms=1000
-ro.lmk.relaxed_available_memory=true
-ro.lmk.stall_limit_critical=40
+ro.lmk.psi_complete_stall_ms=700
+ro.lmk.thrashing_limit=35
+ro.lmk.thrashing_limit_decay=50
+ro.lmk.thrashing_limit_critical=100
+ro.lmk.stall_limit_critical=100
+ro.lmk.swap_free_low_percentage=15
+ro.lmk.kill_heaviest_task=true
+ro.lmk.kill_timeout_ms=100
+ro.lmk.lowmem_min_oom_score=701
+ro.lmk.pressure_after_kill_min_score=201
+ro.lmk.filecache_min_kb=65536
 ro.lmk.swap_compression_ratio=2
 ro.lmk.swap_compression_ratio_div=1
-ro.lmk.swap_free_low_percentage=8
-ro.lmk.thrashing_limit=100
-ro.lmk.thrashing_limit_decay=10
-ro.lmk.thrashing_limit_critical=500
+ro.lmk.relaxed_available_memory=true
 persist.vendor.powerhint.hint.enable=true
 ro.zram.mark_idle_delay_mins=30
 ro.zram.first_wb_delay_mins=60

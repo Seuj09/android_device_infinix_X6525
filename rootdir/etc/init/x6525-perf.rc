@@ -62,6 +62,10 @@ on property:persist.sys.pulsecore.profile=*
     write /sys/block/mmcblk0/queue/iosched/batch_limit_write 8
     write /sys/block/mmcblk0/queue/read_ahead_kb 256
     write /proc/sys/vm/extra_free_kbytes 12288
+    # Kernel-agnostic fallback (non-PulseCore kernels): restore daily top-app uclamp & schedutil hold
+    write /dev/cpuctl/top-app/cpu.uclamp.min 10
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 12000
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 16000
 
 on property:persist.sys.pulsecore.profile=ultra
     write /sys/kernel/pulsecore/profile ultra
@@ -107,6 +111,10 @@ on property:persist.sys.pulsecore.profile=ultra
     write /sys/block/mmcblk0/queue/iosched/batch_limit_write 6
     write /sys/block/mmcblk0/queue/read_ahead_kb 512
     write /proc/sys/vm/extra_free_kbytes 16384
+    # Kernel-agnostic fallback (non-PulseCore kernels): raise top-app floor & schedutil hold for games
+    write /dev/cpuctl/top-app/cpu.uclamp.min 35
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 20000
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 25000
 
 on property:persist.sys.pulsecore.cpugov=*
     write /sys/devices/system/cpu/cpufreq/policy0/scaling_governor ${persist.sys.pulsecore.cpugov}
@@ -142,12 +150,26 @@ on property:sys.boot_completed=1
     write /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq 1404000
     write /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq 1612000
 
-    # Activate PulseCore custom closed-loop governors (PulseGov CPU + PulseGPU).
+    # Kernel-agnostic CPU governor baseline: tune schedutil first so stock Unisoc /
+    # vanilla Helix / third-party X6525 kernels get snappy 90Hz ramp & hold, then
+    # promote to PulseGov automatically when running a PulseCore kernel.
+    write /sys/devices/system/cpu/cpufreq/policy0/scaling_governor schedutil
+    write /sys/devices/system/cpu/cpufreq/policy6/scaling_governor schedutil
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us 2000
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 500
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 12000
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/freq_margin 20
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/rate_limit_us 2000
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/up_rate_limit_us 0
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 16000
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 25
     write /sys/devices/system/cpu/cpufreq/policy0/scaling_governor ${persist.sys.pulsecore.cpugov:-pulsegov}
     write /sys/devices/system/cpu/cpufreq/policy6/scaling_governor ${persist.sys.pulsecore.cpugov:-pulsegov}
     # Only touch GPU devfreq (never Unisoc DDR/DPU/VSP/GSP DVFS).
     # Keep 50ms polling (20ms + dvfs_period=20 caused 40Hz DVFS thrashing on Mali r40p0)
     # and keep stock Mali per-context memory pools intact.
+    # Fallback cleanly to simple_ondemand on non-PulseCore kernels.
+    write /sys/class/devfreq/23100000.gpu/governor simple_ondemand
     write /sys/class/devfreq/23100000.gpu/governor ${persist.sys.pulsecore.gpugov:-pulsegpu}
     write /sys/class/devfreq/23100000.gpu/polling_interval 50
 
@@ -162,16 +184,30 @@ on property:sys.boot_completed=1
     # Silence console UART prints (keeps /dev/kmsg & pstore intact).
     write /proc/sys/kernel/printk "1 4 1 4"
 
-    # Scheduler cpuset & uclamp containment (protect 2x Cortex-A75 cores 6-7).
-    # Keep stock EAS (sched_energy_aware=1), BORE/CASS defaults, and restore RT uclamp=1024
-    # (Android/vendor init zeroes it to 0) so SurfaceFlinger / InputDispatcher RT threads stay snappy.
+    # Scheduler cpuset, uclamp & blkio containment (100% kernel-agnostic across all 5.4 kernels):
+    # - Restore RT uclamp=1024 (vendor init.md.rc zeroes it to 0) so SurfaceFlinger / AudioOut
+    #   FastMixer / InputDispatcher RT threads never underrun ("trrrttt" audio buzz).
+    # - Cap background/system-background/dex2oat uclamp.max and blkio weight so background
+    #   work cannot starve foreground UI/video/audio even without PulseCore MemSched/IOFlow.
     write /proc/sys/kernel/sched_util_clamp_min_rt_default 1024
     write /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/top-app/cpu.uclamp.min 10
+    write /dev/cpuctl/foreground/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/foreground_window/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/background/cpu.uclamp.max 40
+    write /dev/cpuctl/system-background/cpu.uclamp.max 50
+    write /dev/cpuctl/dex2oat/cpu.uclamp.max 60
     write /dev/cpuset/background/cpus 0-3
     write /dev/cpuset/system-background/cpus 0-3
     write /dev/cpuset/restricted/cpus 0-3
     write /dev/cpuset/foreground/cpus 0-5
+    write /dev/cpuset/foreground_window/cpus 0-7
+    write /dev/cpuset/camera-daemon/cpus 0-7
     write /dev/cpuset/top-app/cpus 0-7
+    write /dev/blkio/blkio.weight 1000
+    write /dev/blkio/foreground/blkio.weight 1000
+    write /dev/blkio/background/blkio.weight 100
+    write /dev/blkio/background/blkio.bfq.weight 10
     write /proc/sys/kernel/sched_schedstats 0
     write /proc/sys/kernel/timer_migration 0
 
@@ -225,13 +261,28 @@ on property:sys.boot_completed=1
     write /sys/block/mmcblk0/queue/add_random 0
     write /sys/block/mmcblk0/queue/rq_affinity 2
     write /sys/block/mmcblk0/queue/iostats 0
+    # Kernel-agnostic I/O scheduler fallback: prefer ADIOS if compiled in, else mq-deadline.
+    write /sys/block/mmcblk0/queue/scheduler mq-deadline
+    write /sys/block/mmcblk0/queue/scheduler adios
+    # ADIOS v3.3.0 knobs (PulseCore / Helix kernels)
     write /sys/block/mmcblk0/queue/iosched/batch_limit_write 8
     write /sys/block/mmcblk0/queue/iosched/lat_target_read 2000000
     write /sys/block/mmcblk0/queue/iosched/global_latency_window 18000000
     write /sys/block/mmcblk0/queue/iosched/read_priority 12
+    # mq-deadline fallback knobs (stock Unisoc / non-ADIOS kernels: prevent 500ms write starvation)
+    write /sys/block/mmcblk0/queue/iosched/read_expire 64
+    write /sys/block/mmcblk0/queue/iosched/write_expire 2500
+    write /sys/block/mmcblk0/queue/iosched/writes_starved 2
+    write /sys/block/mmcblk0/queue/iosched/fifo_batch 8
+    write /sys/block/mmcblk0/queue/iosched/front_merges 0
+    # BFQ fallback knobs (third-party BFQ kernels)
+    write /sys/block/mmcblk0/queue/iosched/low_latency 1
+    write /sys/block/mmcblk0/queue/iosched/slice_idle 0
 
-    # Enforce fq_codel + bbrplus explicitly + low-latency TCP knobs.
+    # Kernel-agnostic network congestion fallback (bbrplus -> bbr -> cubic) + fq_codel.
     write /proc/sys/net/core/default_qdisc fq_codel
+    write /proc/sys/net/ipv4/tcp_congestion_control cubic
+    write /proc/sys/net/ipv4/tcp_congestion_control bbr
     write /proc/sys/net/ipv4/tcp_congestion_control bbrplus
     write /proc/sys/net/ipv4/tcp_fastopen 3
     write /proc/sys/net/ipv4/tcp_low_latency 1
