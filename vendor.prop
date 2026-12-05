@@ -78,13 +78,10 @@ ro.vendor.dts.cfgpath=/vendor/etc/dts/
 ro.vendor.dts.licensepath=/vendor/etc/dts/
 ro.vendor.gpu.boost=1
 debug.renderengine.backend=skiaglthreaded
-# Keep stock latch_unsignaled=1 and disable GL backpressure on single-core Mali-G57 MP1
-# to prevent +11-22ms touch/scroll VSync stalls.
+# Keep stock Unisoc/Lunaris composition parity (NEVER set predict_hwc_composition_strategy=1
+# or disable_client_composition_cache=0 — causes status bar flicker, photo/video lag & green flashes).
 debug.sf.latch_unsignaled=1
 debug.sf.auto_latch_unsignaled=true
-debug.sf.enable_gl_backpressure=false
-debug.sf.predict_hwc_composition_strategy=1
-debug.sf.disable_client_composition_cache=0
 debug.sf.enable_skip_rotation=1
 debug.sf.treat_170m_as_sRGB=1
 ro.surface_flinger.force_hwc_copy_for_virtual_displays=true

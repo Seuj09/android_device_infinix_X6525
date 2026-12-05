@@ -30,18 +30,26 @@ This document synthesizes authoritative upstream research (AOSP `AudioFlinger` /
 
 ---
 
-## 2. Hardware-Confirmed `SkiaVulkan (skiavk)` Glitch Forensics on Mali-G57 `r40p0`
+## 2. Hardware-Confirmed Display Glitch Forensics (`v1.1.1 -> v1.2.1` Fix)
 
-Live testing on X6525 confirmed that enabling **`SkiaVulkan`** (`debug.hwui.renderer=skiavk` / `debug.renderengine.backend=skiavkthreaded`) produces **visual glitches** (flickering/corrupted layers and artifacts), while **`SkiaGL` + `skiaglthreaded`** is completely glitch-free.
+Live testing on X6525 with `PulseCore-DT v1.1.1` reported four linked display symptoms across **both** `SkiaGL` and `SkiaVulkan` (and unaffected by live `setprop` because `SurfaceFlinger` and `libEGL` read them strictly at **boot time**):
+1. **Status bar disappearing and reappearing** on apps like Facebook
+2. **Greenish flashes/blocks** when scrolling and typing on the keyboard
+3. **Photos lagging right before flashing**
+4. **Noticeable video playback lag**
 
-### Root Cause
-1. **Android 13 Vendor Mali `r40p0` Driver Mismatch**: Stock `libGLES_mali.so` (`r40p0`) and Unisoc/ARM Gralloc AFBC/AFRC usage masks (`vendor.prop` lines 104–115) were built and validated for OpenGL ES (`skiagl` / `skiaglthreaded`). Android 16's newer Skia Vulkan backend uses AHardwareBuffer/AFBC sync and image-layout paths that trigger rendering corruption on the older `r40p0` Vulkan ICD.
-2. **4 GB RAM Overhead**: `skiavk` pre-allocates larger per-process Vulkan Memory Allocator (VMA) heaps across every Android app process, increasing RAM pressure on 4 GB LPDDR4X.
+### Exact Root Cause (Boot-Time Diff vs. Clean LunarisOS `fee2704`)
+Comparing `v1.1.1` against clean glitch-free LunarisOS (`fee2704`) exposed the exact boot-time overrides that caused every symptom:
+- **`debug.sf.predict_hwc_composition_strategy=1`** *(already proven broken and removed in `40ac2fb`, accidentally re-added in `v1.0/v1.1.1`)*: `SurfaceFlinger` mispredicts HWC vs. GPU composition on Unisoc's stock Android 13 HWC (`ro.hardware.hwcomposer=unisoc`), causing **status-bar layer flicker**, **HWC↔GPU fallback lag on photos & videos**, and **greenish composition desync flashes**.
+- **`debug.sf.disable_client_composition_cache=0` + `debug.sf.enable_gl_backpressure=false`**: Boot-time `SurfaceFlinger` overrides absent from clean `fee2704` that paired with HWC prediction to cache/pace layers inconsistently.
+- **`debug.hwui.use_gpu_pixel_buffers=false`**: Disables async PBO bitmap uploads, forcing synchronous `glTexSubImage2D` stalls when loading **photos**.
+- **`debug.hwui.use_buffer_age=true` / `use_partial_updates=true` / `skip_empty_damage=true` / `initialize_gl_always=false` + `ro.egl.blobcache.multifile=true` + `service.sf.prime_shader_cache=true`**: Forced overrides absent from clean `fee2704` that clashed with stock Android 13 Mali-G57 `r40p0` AFBC/AFRC tiles and shader cache handling.
+- **`SkiaVulkan (skiavk)`**: Also triggers visual corruption and higher per-process VMA RAM overhead on stock Android 13 `r40p0` vendor blobs.
 
-### Decision & Safeguards
-- **Pin `SkiaGL` + `skiaglthreaded` everywhere**: `product.prop`, `vendor.prop`, and `PulseCore-DT v1.2/system.prop` explicitly set `debug.hwui.renderer=skiagl`, `persist.sys.ax_hwui_renderer=skiagl`, `debug.renderengine.backend=skiaglthreaded`, and `persist.sys.pulsecore.render_mode=gl`.
-- **`pulsecore-dt render vk` & `pulsecore-dt verify`**: Explicitly warn about Mali `r40p0` visual glitches and tell users how to revert instantly via `pulsecore-dt render gl`.
-- **PulseCore v1.3.0 Synergy**: `RenderEngine` is recognized as a `RenderSprint` VIP thread in kernel space, accelerating `skiaglthreaded`'s offloaded GPU composition smoothly.
+### Verified `v1.2.1` Fix (Exact Clean Display Parity)
+- **Removed 100%** of those boot-time SurfaceFlinger / HWUI / multifile-EGL / blur / global-ANGLE overrides from `vendor.prop`, `product.prop`, and `PulseCore-DT v1.2.1/system.prop`, restoring exact clean `fee2704` display pipeline parity (`skiagl` + `skiaglthreaded`, `latch_unsignaled=1`, `auto_latch_unsignaled=true`, stock PBO/HWC/EGL defaults).
+- Kept **100%** of the proven zero-glitch performance & stability gains (Audio Buffer Shield, 4 GB anti-thrash LMKD, 4 GB VM cushion, ADIOS/mq-deadline I/O, universal `schedutil`/`uclamp`/`cpuset`/`spi3` FIFO, standalone `game-on`/`game-off`, and opt-in `pulsecore-dt angle` / `blur`).
+- Updated `pulsecore-dt verify` to explicitly FAIL if `debug.sf.predict_hwc_composition_strategy=1` is ever set.
 
 ---
 

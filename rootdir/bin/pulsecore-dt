@@ -576,10 +576,11 @@ cmd_verify() {
         esac
     }
 
-    echo "=== PulseCore-DT v1.2 Self-Verification ==="
+    echo "=== PulseCore-DT v1.2.1 Self-Verification ==="
     [ "$(getprop debug.sf.latch_unsignaled)" = "1" ] && chk PASS "debug.sf.latch_unsignaled=1 (zero touch-lag)" || chk FAIL "debug.sf.latch_unsignaled != 1"
-    [ "$(getprop debug.sf.enable_gl_backpressure)" = "false" ] && chk PASS "debug.sf.enable_gl_backpressure=false (zero Mali stall)" || chk FAIL "debug.sf.enable_gl_backpressure != false"
-    [ "$(getprop debug.hwui.use_gpu_pixel_buffers)" = "false" ] && chk PASS "debug.hwui.use_gpu_pixel_buffers=false (UMA safe)" || chk FAIL "debug.hwui.use_gpu_pixel_buffers != false"
+    [ "$(getprop debug.sf.predict_hwc_composition_strategy)" != "1" ] && chk PASS "predict_hwc_composition_strategy off (zero status-bar/HWC flicker)" || chk FAIL "debug.sf.predict_hwc_composition_strategy=1 (causes status bar & green HWC flashes!)"
+    [ "$(getprop debug.hwui.use_gpu_pixel_buffers)" != "false" ] && chk PASS "HWUI PBOs stock (fast async photo texture uploads)" || chk WARN "debug.hwui.use_gpu_pixel_buffers=false (can stall photo uploads)"
+    [ "$(getprop ro.egl.blobcache.multifile)" != "true" ] && chk PASS "EGL blobcache stock (Mali r40p0 glitch-free)" || chk WARN "ro.egl.blobcache.multifile=true (may glitch on Mali r40p0)"
 
     hw_ren=$(getprop debug.hwui.renderer)
     ax_ren=$(getprop persist.sys.ax_hwui_renderer)
