@@ -107,6 +107,7 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/rootdir/etc/init/a-x6525-face.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/a-x6525-face.rc \
     $(LOCAL_PATH)/rootdir/etc/init/x6525-perf.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/x6525-perf.rc \
     $(LOCAL_PATH)/rootdir/etc/init/x6525-usb.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/x6525-usb.rc \
+    $(LOCAL_PATH)/rootdir/bin/pulsecore-dt:$(TARGET_COPY_OUT_VENDOR)/bin/pulsecore-dt \
     $(LOCAL_PATH)/rootdir/etc/modules.load:$(TARGET_COPY_OUT_RECOVERY)/root/lib/modules/modules.load \
     $(LOCAL_PATH)/rootdir/etc/init.recovery.X6525.rc:$(TARGET_COPY_OUT_RECOVERY)/root/init.recovery.X6525.rc \
     $(LOCAL_PATH)/rootdir/etc/ueventd.X6525.rc:$(TARGET_COPY_OUT_RECOVERY)/root/ueventd.X6525.rc \
@@ -148,10 +149,11 @@ PRODUCT_PACKAGES += \
     x6525_r-gsi.avbpubkey \
     x6525_s-gsi.avbpubkey
 
-# Overlays
+# Overlays & ANGLE-Next (system ANGLE libs from base_system.mk + settings/GameSpace picker)
 DEVICE_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay
 
 PRODUCT_PACKAGES += \
+    ANGLE_settings \
     BluetoothOverlayX6525 \
     TetheringOverlayX6525 \
     WifiOverlayX6525

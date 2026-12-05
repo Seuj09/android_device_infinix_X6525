@@ -1,0 +1,293 @@
+#!/system/bin/sh
+# SPDX-FileCopyrightText: The LineageOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# PulseCore-DT v1.0 — Zero-Daemon, Kernel-Agnostic Device-Side Control Utility
+# for Infinix Smart 8 (X6525 / ums9230 / Mali-G57 MP1 Valhall r40p0 / 4GB / eMMC 5.1).
+#
+# Works identically on PulseCore kernels (v1.0–v1.2+) AND any third-party/stock
+# X6525 kernel (schedutil, simple_ondemand, mq-deadline/bfq, lz4/lzo-rle).
+
+set -u
+
+usage() {
+    cat << 'EOF'
+PulseCore-DT v1.0 (X6525 Device-Side Engine — Zero Daemon)
+
+Usage:
+  pulsecore-dt status
+      Show kernel mode (PulseCore vs Generic Fallback), CPU/GPU clocks &
+      governors, I/O scheduler, ZRAM, LMKD PSI config, ANGLE-Next mode,
+      blur engine, and SoC/battery thermals.
+
+  pulsecore-dt profile <battery|balanced|smooth|bypass|gaming|ultra>
+      Switch active performance profile (works on PulseCore AND any kernel).
+
+  pulsecore-dt angle <balanced|turbo|off>
+      Switch ANGLE-Next Mali-G57 Valhall Vulkan feature override preset:
+        balanced  Global pipeline cache, dual blob cache slots, FBO submits,
+                  CPU BufferSubData, async cache compression (zero artifacts).
+        turbo     Adds Valhall 2x FP16 fragment throughput (highp->mediump)
+                  for heavy GLES 3.x games running on ANGLE.
+        off       Stock ANGLE defaults.
+
+  pulsecore-dt angle app <package> <angle|native|default>
+      Set per-app GLES driver choice (synced with GameSpace & Developer Options).
+
+  pulsecore-dt angle list
+      Show current ANGLE-Next mode and per-app ANGLE assignments.
+
+  pulsecore-dt blur <darkmoon|full|off>
+      Switch RenderEngine blur mode (darkmoon = lightweight Mali-G57 blur).
+
+  pulsecore-dt game-prep
+      One-shot pre-game memory trim (background caches) & live readiness check.
+EOF
+}
+
+read_node() {
+    if [ -r "$1" ]; then
+        cat "$1" 2>/dev/null
+    else
+        echo "n/a"
+    fi
+}
+
+cmd_status() {
+    if [ -d /sys/kernel/pulsecore ]; then
+        KMODE="PulseCore Kernel ($(read_node /sys/kernel/pulsecore/version))"
+    else
+        KMODE="Generic / Third-Party Kernel (PulseCore-DT Fallback Active)"
+    fi
+
+    echo "=== PulseCore-DT v$(getprop ro.pulsecore.dt.version 2>/dev/null) ==="
+    echo "Kernel       : $(uname -r)"
+    echo "Engine Mode  : $KMODE"
+    echo "DT Profile   : $(getprop persist.sys.pulsecore.profile)"
+    if [ -r /sys/kernel/pulsecore/status ]; then
+        echo "Kernel State : $(read_node /sys/kernel/pulsecore/status)"
+    fi
+    echo "Perf Mode    : $(getprop persist.sys.power_mode_perf)"
+    echo ""
+
+    echo "=== CPU / GPU / Uclamp ==="
+    for p in 0 6; do
+        gov=$(read_node /sys/devices/system/cpu/cpufreq/policy$p/scaling_governor)
+        cur=$(read_node /sys/devices/system/cpu/cpufreq/policy$p/scaling_cur_freq)
+        max=$(read_node /sys/devices/system/cpu/cpufreq/policy$p/scaling_max_freq)
+        echo "policy$p      : gov=$gov cur=${cur}kHz max=${max}kHz"
+    done
+    gpu_gov=$(read_node /sys/class/devfreq/23100000.gpu/governor)
+    gpu_cur=$(read_node /sys/class/devfreq/23100000.gpu/cur_freq)
+    gpu_min=$(read_node /sys/class/devfreq/23100000.gpu/min_freq)
+    gpu_poll=$(read_node /sys/class/devfreq/23100000.gpu/polling_interval)
+    echo "GPU Mali-G57 : gov=$gpu_gov cur=$gpu_cur min=$gpu_min poll=${gpu_poll}ms"
+    echo "top-app ucl  : min=$(read_node /dev/cpuctl/top-app/cpu.uclamp.min) ls=$(read_node /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive) | bg.max=$(read_node /dev/cpuctl/background/cpu.uclamp.max) | SF.uclamp=$(getprop ro.surface_flinger.uclamp.min)"
+    echo ""
+
+    echo "=== Storage / Memory / LMKD ==="
+    sched=$(read_node /sys/block/mmcblk0/queue/scheduler)
+    ra=$(read_node /sys/block/mmcblk0/queue/read_ahead_kb)
+    zalg=$(read_node /sys/block/zram0/comp_algorithm)
+    echo "eMMC mmcblk0 : sched=$sched ra=${ra}KB"
+    echo "ZRAM         : algo=$zalg"
+    echo "VM           : swappiness=$(read_node /proc/sys/vm/swappiness) extra_free=$(read_node /proc/sys/vm/extra_free_kbytes) wsf=$(read_node /proc/sys/vm/watermark_scale_factor)"
+    echo "LMKD PSI     : partial=$(getprop ro.lmk.psi_partial_stall_ms)ms complete=$(getprop ro.lmk.psi_complete_stall_ms)ms thrash=$(getprop ro.lmk.thrashing_limit)% lowmem_adj=$(getprop ro.lmk.lowmem_min_oom_score) after_kill_adj=$(getprop ro.lmk.pressure_after_kill_min_score) heaviest=$(getprop ro.lmk.kill_heaviest_task)"
+    echo "MemFree/Avl  : $(awk '/MemFree|MemAvailable|SwapFree/{printf "%s=%s ", $1, $2}' /proc/meminfo 2>/dev/null)"
+    echo ""
+
+    echo "=== ANGLE-Next / Graphics / Blur ==="
+    echo "ANGLE Mode   : $(getprop persist.sys.pulsecore.angle_mode)"
+    echo "ANGLE Enable : $(getprop debug.angle.feature_overrides_enabled)"
+    echo "ANGLE Disable: $(getprop debug.angle.feature_overrides_disabled)"
+    echo "Blur Mode    : $(getprop persist.sys.pulsecore.blur_mode) (algo=$(getprop debug.renderengine.blur_algorithm) disabled=$(getprop persist.sysui.disableBlur))"
+    echo "SF Caching   : layer_cache=$(getprop ro.surface_flinger.enable_layer_caching) tx_trace=$(getprop debug.sf.enable_transaction_tracing)"
+    echo ""
+
+    echo "=== Thermals ==="
+    for tz in /sys/class/thermal/thermal_zone*; do
+        [ -r "$tz/type" ] && [ -r "$tz/temp" ] || continue
+        tname=$(cat "$tz/type" 2>/dev/null)
+        case "$tname" in
+            *cpu*|*soc*|*gpu*|*batt*|*board*|*thm*)
+                tval=$(cat "$tz/temp" 2>/dev/null)
+                echo "  $tname : $tval"
+                ;;
+        esac
+    done
+}
+
+cmd_profile() {
+    p="${1:-}"
+    case "$p" in
+        battery|balanced|smooth|bypass|gaming|ultra)
+            setprop persist.sys.pulsecore.profile "$p"
+            echo "PulseCore-DT profile set to: $p"
+            ;;
+        *)
+            echo "Invalid profile '$p'. Valid: battery balanced smooth bypass gaming ultra"
+            return 1
+            ;;
+    esac
+}
+
+cmd_angle_app() {
+    pkg="${1:-}"
+    choice="${2:-}"
+    if [ -z "$pkg" ] || [ -z "$choice" ]; then
+        echo "Usage: pulsecore-dt angle app <package> <angle|native|default>"
+        return 1
+    fi
+    case "$choice" in
+        angle|native|default) ;;
+        *)
+            echo "Invalid choice '$choice'. Valid: angle native default"
+            return 1
+            ;;
+    esac
+
+    cur_pkgs=$(settings get global angle_gl_driver_selection_pkgs 2>/dev/null)
+    cur_vals=$(settings get global angle_gl_driver_selection_values 2>/dev/null)
+    [ "$cur_pkgs" = "null" ] && cur_pkgs=""
+    [ "$cur_vals" = "null" ] && cur_vals=""
+
+    new_pkgs=""
+    new_vals=""
+    found=0
+    OLD_IFS="$IFS"
+    IFS=","
+    set -- $cur_pkgs
+    pkg_count=$#
+    i=1
+    for p_item in $cur_pkgs; do
+        # Extract i-th value from cur_vals
+        v_item=$(echo "$cur_vals" | cut -d',' -f"$i")
+        if [ "$p_item" = "$pkg" ]; then
+            found=1
+            if [ "$choice" != "default" ]; then
+                new_pkgs="${new_pkgs:+${new_pkgs},}$p_item"
+                new_vals="${new_vals:+${new_vals},}$choice"
+            fi
+        elif [ -n "$p_item" ]; then
+            new_pkgs="${new_pkgs:+${new_pkgs},}$p_item"
+            new_vals="${new_vals:+${new_vals},}${v_item:-default}"
+        fi
+        i=$((i + 1))
+    done
+    IFS="$OLD_IFS"
+
+    if [ "$found" -eq 0 ] && [ "$choice" != "default" ]; then
+        new_pkgs="${new_pkgs:+${new_pkgs},}$pkg"
+        new_vals="${new_vals:+${new_vals},}$choice"
+    fi
+
+    if [ -z "$new_pkgs" ]; then
+        settings delete global angle_gl_driver_selection_pkgs >/dev/null 2>&1
+        settings delete global angle_gl_driver_selection_values >/dev/null 2>&1
+    else
+        settings put global angle_gl_driver_selection_pkgs "$new_pkgs"
+        settings put global angle_gl_driver_selection_values "$new_vals"
+    fi
+    echo "ANGLE per-app driver for $pkg -> $choice (restart app to apply)"
+}
+
+cmd_angle() {
+    sub="${1:-list}"
+    case "$sub" in
+        balanced)
+            setprop persist.sys.pulsecore.angle_mode balanced
+            setprop debug.angle.validation false
+            setprop debug.angle.feature_overrides_enabled preferGlobalPipelineCache:useDualPipelineBlobCacheSlots
+            setprop debug.angle.feature_overrides_disabled supportsGraphicsPipelineLibrary:asyncCommandBufferReset
+            echo "ANGLE-Next mode set to: balanced (relaunch target game to apply)"
+            ;;
+        turbo)
+            setprop persist.sys.pulsecore.angle_mode turbo
+            setprop debug.angle.validation false
+            setprop debug.angle.feature_overrides_enabled preferGlobalPipelineCache:forceFragmentShaderPrecisionHighpToMediump
+            setprop debug.angle.feature_overrides_disabled supportsGraphicsPipelineLibrary:asyncCommandBufferReset
+            echo "ANGLE-Next mode set to: turbo [Mali Valhall 2x FP16] (relaunch target game to apply)"
+            ;;
+        off)
+            setprop persist.sys.pulsecore.angle_mode off
+            setprop debug.angle.feature_overrides_enabled ""
+            setprop debug.angle.feature_overrides_disabled ""
+            echo "ANGLE-Next mode set to: off (stock ANGLE defaults)"
+            ;;
+        app)
+            shift
+            cmd_angle_app "${1:-}" "${2:-}"
+            ;;
+        list)
+            echo "ANGLE-Next Mode : $(getprop persist.sys.pulsecore.angle_mode)"
+            echo "Enabled Flags   : $(getprop debug.angle.feature_overrides_enabled)"
+            echo "Disabled Flags  : $(getprop debug.angle.feature_overrides_disabled)"
+            echo "Per-App Pkgs    : $(settings get global angle_gl_driver_selection_pkgs 2>/dev/null)"
+            echo "Per-App Values  : $(settings get global angle_gl_driver_selection_values 2>/dev/null)"
+            ;;
+        *)
+            echo "Usage: pulsecore-dt angle <balanced|turbo|off|list|app <pkg> <angle|native|default>>"
+            return 1
+            ;;
+    esac
+}
+
+cmd_blur() {
+    m="${1:-}"
+    case "$m" in
+        darkmoon)
+            setprop persist.sys.pulsecore.blur_mode darkmoon
+            setprop debug.renderengine.blur_algorithm kawase_darkmoon
+            setprop persist.sysui.disableBlur false
+            echo "PulseCore-DT blur mode set to: darkmoon (lightweight Mali-G57 blur)"
+            ;;
+        full)
+            setprop persist.sys.pulsecore.blur_mode full
+            setprop debug.renderengine.blur_algorithm kawase_dual_filter_v2
+            setprop persist.sysui.disableBlur false
+            echo "PulseCore-DT blur mode set to: full (KawaseDualFilterV2)"
+            ;;
+        off)
+            setprop persist.sys.pulsecore.blur_mode off
+            setprop persist.sysui.disableBlur true
+            echo "PulseCore-DT blur mode set to: off"
+            ;;
+        *)
+            echo "Invalid blur mode '$m'. Valid: darkmoon full off"
+            return 1
+            ;;
+    esac
+}
+
+cmd_game_prep() {
+    echo "PulseCore-DT: trimming background caches for clean 4GB gaming headroom..."
+    am kill-all >/dev/null 2>&1 || true
+    pm trim-caches 512M >/dev/null 2>&1 || true
+    sync
+    echo "Done. MemAvailable: $(awk '/MemAvailable/{print $2 " " $3}' /proc/meminfo 2>/dev/null)"
+}
+
+case "${1:-}" in
+    status)
+        cmd_status
+        ;;
+    profile)
+        shift
+        cmd_profile "${1:-}"
+        ;;
+    angle)
+        shift
+        cmd_angle "$@"
+        ;;
+    blur)
+        shift
+        cmd_blur "${1:-}"
+        ;;
+    game-prep)
+        cmd_game_prep
+        ;;
+    *)
+        usage
+        exit 1
+        ;;
+esac

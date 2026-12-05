@@ -25,12 +25,14 @@ WITH_BCR := true
 TARGET_BOOT_ANIMATION_RES := 720
 TARGET_FACE_UNLOCK_SUPPORTED := true
 TARGET_ENABLE_BLUR := true
-# Keep KawaseDualFilterV2 as safe boot default; KawaseDarkmoon is opt-in via lunaris-boost blur darkmoon
-TARGET_LOW_END_BLUR := false
+# Use LunarisOS's lightweight KawaseDarkmoon blur on Mali-G57 MP1 to eliminate
+# heads-up notification / QS shade GPU & audio ("trrrttt") stalls while keeping glass blur.
+TARGET_LOW_END_BLUR := true
 TARGET_SUPPORTED_REFRESH_RATES := 60,90
 USE_REALITY_ENGINE := true
 USE_ADVANCED_DISPLAY_COLOR := true
-SURFACE_FLINGER_BOOST := true
+# Disabled here so lunaris.mk (uclamp.min=135) does not collide with X6525 product.prop (uclamp.min=256).
+SURFACE_FLINGER_BOOST := false
 TARGET_OPTIMIZED_DEXOPT := true
 # Enabled: Helix kernel >= 7a2dd7657 builds CONFIG_USB_CONFIGFS_F_UVC=y
 TARGET_BUILD_DEVICE_AS_WEBCAM := true

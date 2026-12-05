@@ -178,12 +178,18 @@
             <set path="/dev/cpuctl/top-app" file="cpu.shares" value="8192" />
             <set path="/dev/cpuctl/foreground" file="cpu.shares" value="8192" />
         </conf>
+        <conf name="conf_audio">
+            <set path="/dev/cpuctl/top-app" file="cpu.uclamp.latency_sensitive" value="1" />
+            <set path="/dev/cpuctl/foreground" file="cpu.uclamp.latency_sensitive" value="1" />
+            <set path="/dev/cpuctl/top-app" file="cpu.uclamp.min" value="20" />
+        </conf>
         <conf name="conf_game">
             <set path="/dev/cpuctl/top-app" file="cpu.uclamp.latency_sensitive" value="1" />
             <set path="/dev/cpuctl/top-app" file="cpu.uclamp.min" value="40" />
             <set path="/dev/cpuctl/top-app" file="cpu.uclamp.max" value="100" />
             <set path="/dev/cpuctl/top-app" file="cpu.shares" value="8192" />
             <set path="/dev/cpuctl/background" file="cpu.uclamp.max" value="35" />
+            <set path="/dev/cpuctl/system-background" file="cpu.uclamp.max" value="40" />
         </conf>
         <conf name="conf_launch">
             <set path="/dev/cpuctl/top-app" file="cpu.uclamp.latency_sensitive" value="1" />

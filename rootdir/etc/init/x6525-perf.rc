@@ -64,8 +64,37 @@ on property:persist.sys.pulsecore.profile=*
     write /proc/sys/vm/extra_free_kbytes 12288
     # Kernel-agnostic fallback (non-PulseCore kernels): restore daily top-app uclamp & schedutil hold
     write /dev/cpuctl/top-app/cpu.uclamp.min 10
+    write /dev/cpuctl/background/cpu.uclamp.max 40
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 500
     write /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 12000
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/freq_margin 20
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/up_rate_limit_us 0
     write /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 16000
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 25
+
+on property:persist.sys.pulsecore.profile=battery
+    write /dev/cpuctl/top-app/cpu.uclamp.min 0
+    write /dev/cpuctl/background/cpu.uclamp.max 30
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 2000
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 4000
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/freq_margin 12
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/up_rate_limit_us 2000
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 4000
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 15
+    write /sys/block/mmcblk0/queue/read_ahead_kb 128
+    write /proc/sys/vm/extra_free_kbytes 8192
+
+on property:persist.sys.pulsecore.profile=gaming
+    write /dev/cpuctl/top-app/cpu.uclamp.min 25
+    write /dev/cpuctl/background/cpu.uclamp.max 30
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 0
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 18000
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/freq_margin 24
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/up_rate_limit_us 0
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 22000
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 30
+    write /sys/block/mmcblk0/queue/read_ahead_kb 512
+    write /proc/sys/vm/extra_free_kbytes 16384
 
 on property:persist.sys.pulsecore.profile=ultra
     write /sys/kernel/pulsecore/profile ultra
@@ -113,8 +142,62 @@ on property:persist.sys.pulsecore.profile=ultra
     write /proc/sys/vm/extra_free_kbytes 16384
     # Kernel-agnostic fallback (non-PulseCore kernels): raise top-app floor & schedutil hold for games
     write /dev/cpuctl/top-app/cpu.uclamp.min 35
+    write /dev/cpuctl/background/cpu.uclamp.max 25
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 0
     write /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 20000
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/freq_margin 26
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/up_rate_limit_us 0
     write /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 25000
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 34
+
+# PulseCore-DT: LunarisOS Performance Mode QS tile hook (works on non-PulseCore kernels too)
+on property:persist.sys.power_mode_perf=1
+    write /dev/cpuctl/top-app/cpu.uclamp.min 30
+    write /dev/cpuctl/background/cpu.uclamp.max 30
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 0
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 20000
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/up_rate_limit_us 0
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 24000
+    write /sys/block/mmcblk0/queue/read_ahead_kb 512
+    write /proc/sys/vm/extra_free_kbytes 16384
+
+on property:persist.sys.power_mode_perf=0
+    write /dev/cpuctl/top-app/cpu.uclamp.min 10
+    write /dev/cpuctl/background/cpu.uclamp.max 40
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 500
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 12000
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/up_rate_limit_us 0
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 16000
+    write /sys/block/mmcblk0/queue/read_ahead_kb 256
+    write /proc/sys/vm/extra_free_kbytes 12288
+
+# PulseCore-DT: ANGLE-Next Mode live Mali-G57 Valhall (r40p0) Vulkan feature switcher
+# (Every property value strictly <= 91 chars for Android PROP_VALUE_MAX compliance.)
+on property:persist.sys.pulsecore.angle_mode=balanced
+    setprop debug.angle.validation false
+    setprop debug.angle.feature_overrides_enabled preferGlobalPipelineCache:useDualPipelineBlobCacheSlots
+    setprop debug.angle.feature_overrides_disabled supportsGraphicsPipelineLibrary:asyncCommandBufferReset
+
+on property:persist.sys.pulsecore.angle_mode=turbo
+    setprop debug.angle.validation false
+    setprop debug.angle.feature_overrides_enabled preferGlobalPipelineCache:forceFragmentShaderPrecisionHighpToMediump
+    setprop debug.angle.feature_overrides_disabled supportsGraphicsPipelineLibrary:asyncCommandBufferReset
+
+on property:persist.sys.pulsecore.angle_mode=off
+    setprop debug.angle.feature_overrides_enabled ""
+    setprop debug.angle.feature_overrides_disabled ""
+
+# PulseCore-DT: Adaptive RenderEngine Blur switcher (darkmoon prevents notification stalls on Mali-G57)
+on property:persist.sys.pulsecore.blur_mode=darkmoon
+    setprop debug.renderengine.blur_algorithm kawase_darkmoon
+    setprop persist.sysui.disableBlur false
+
+on property:persist.sys.pulsecore.blur_mode=full
+    setprop debug.renderengine.blur_algorithm kawase_dual_filter_v2
+    setprop persist.sysui.disableBlur false
+
+on property:persist.sys.pulsecore.blur_mode=off
+    setprop persist.sysui.disableBlur true
 
 on property:persist.sys.pulsecore.cpugov=*
     write /sys/devices/system/cpu/cpufreq/policy0/scaling_governor ${persist.sys.pulsecore.cpugov}
