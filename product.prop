@@ -57,9 +57,9 @@ debug.hwui.trace_gpu_resources=false
 debug.hwui.trace_each_frame=false
 renderthread.skia.reduceopstasksplitting=true
 
-# PulseCore-DT v1.3.0 (Kernel-Agnostic Device-Side Engine) + PulseCore Bridge v2
+# PulseCore-DT v1.3.1 (Kernel-Agnostic Device-Side Engine) + PulseCore Bridge v2
 ro.pulsecore.dt=true
-ro.pulsecore.dt.version=1.3.0
+ro.pulsecore.dt.version=1.3.1
 ro.pulsecore.bridge=true
 ro.pulsecore.bridge.version=2
 persist.sys.pulsecore.auto_profile=true
@@ -72,6 +72,8 @@ persist.sys.pulsecore.render_mode=hybrid
 # Hardware-proven fix for Android 16 on stock Android 13 Unisoc HWC blobs:
 # Persisted automatically at boot by /product/etc/init/x6525-pulserender.rc & PulseCore service.sh.
 persist.sys.pulsecore.disable_hw_overlays=1
+# Prevent Unisoc sc2355 Wi-Fi aggressive 0.6s firmware sleep thrashing (1-3s RX timeouts):
+persist.sys.pulsecore.wifi_lowlat=1
 
 # ANGLE-Next Valhall TBDR Turbo Support (only affects apps explicitly routed to ANGLE;
 # zero impact on SystemUI/Camera while giving ANGLE-enabled GLES games Vulkan 1.3 speed):

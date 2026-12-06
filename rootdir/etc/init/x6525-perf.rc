@@ -232,6 +232,13 @@ on property:sys.boot_completed=1 && property:persist.sys.pulsecore.render_mode=g
     setprop debug.hwui.app_memory_policy lowram
     setprop debug.hwui.skip_eglmanager_telemetry true
 
+# PulseCore-DT v1.2.4: Unisoc sc2355 Wi-Fi runtime PM control (reduces 1-3s RX timeout buffering)
+on property:persist.sys.pulsecore.wifi_lowlat=1
+    write /sys/class/net/wlan0/device/power/control on
+
+on property:persist.sys.pulsecore.wifi_lowlat=0
+    write /sys/class/net/wlan0/device/power/control auto
+
 # PulseCore-DT: Adaptive RenderEngine Blur switcher (darkmoon prevents notification stalls on Mali-G57)
 on property:persist.sys.pulsecore.blur_mode=darkmoon
     setprop debug.renderengine.blur_algorithm kawase_darkmoon
@@ -356,7 +363,9 @@ on property:sys.boot_completed=1
     write /proc/sys/vm/extra_free_kbytes 12288
     write /proc/sys/vm/watermark_scale_factor 35
     write /proc/sys/vm/watermark_boost_factor 0
-    write /proc/sys/vm/compaction_proactiveness 0
+    # Gentle idle compaction (10 vs Linux default 20): keeps order-3/4 contiguous blocks ready
+    # for VSP video/ION & SkiaVulkan while PulseCore CompactGuard pauses it during touch/thermal.
+    write /proc/sys/vm/compaction_proactiveness 10
     write /proc/sys/vm/stat_interval 15
     write /proc/sys/vm/clean_low_kbytes 0
     write /proc/sys/vm/clean_min_kbytes 0
@@ -422,3 +431,4 @@ on property:sys.boot_completed=1
     write /proc/sys/net/ipv4/tcp_low_latency 1
     write /proc/sys/net/ipv4/tcp_slow_start_after_idle 0
     write /proc/sys/net/ipv4/tcp_notsent_lowat 16384
+    write /sys/class/net/wlan0/device/power/control on

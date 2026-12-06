@@ -99,6 +99,13 @@ Usage:
         on      Use stock Unisoc HWC hardware overlays.
         status  Show current persisted setting.
 
+  pulsecore-dt wifi <lowlat|balanced|status>
+      Toggle Unisoc sc2355 Wi-Fi low-latency / power-save mode:
+        lowlat    Disable aggressive Wi-Fi sleep (stops 1-3s RX timeouts &
+                  TikTok/game buffering via cmd wifi force-low-latency-mode).
+        balanced  Restore default Wi-Fi power-saving sleep cycles.
+        status    Show current Wi-Fi latency & power-save state.
+
   pulsecore-dt verify
       Run automated PASS/WARN/FAIL self-test of all boot-safety, touch-lag,
       MGLRU=0, audio cushion, ANGLE prop length, and VM/IO invariants.
@@ -173,7 +180,8 @@ cmd_status() {
     zalg=$(read_node /sys/block/zram0/comp_algorithm)
     echo "eMMC mmcblk0 : sched=$sched ra=${ra}KB"
     echo "ZRAM         : algo=$zalg"
-    echo "VM           : swappiness=$(read_node /proc/sys/vm/swappiness) extra_free=$(read_node /proc/sys/vm/extra_free_kbytes) wsf=$(read_node /proc/sys/vm/watermark_scale_factor) mglru_ttl=$(read_node /sys/kernel/mm/lru_gen/min_ttl_ms)ms"
+    echo "VM           : swappiness=$(read_node /proc/sys/vm/swappiness) extra_free=$(read_node /proc/sys/vm/extra_free_kbytes) wsf=$(read_node /proc/sys/vm/watermark_scale_factor) compact=$(read_node /proc/sys/vm/compaction_proactiveness) mglru_ttl=$(read_node /sys/kernel/mm/lru_gen/min_ttl_ms)ms"
+    echo "Wi-Fi sc2355 : lowlat=$(getprop persist.sys.pulsecore.wifi_lowlat) pm=$(read_node /sys/class/net/wlan0/device/power/control)"
     echo "LMKD PSI     : partial=$(getprop ro.lmk.psi_partial_stall_ms)ms complete=$(getprop ro.lmk.psi_complete_stall_ms)ms thrash=$(getprop ro.lmk.thrashing_limit)% lowmem_adj=$(getprop ro.lmk.lowmem_min_oom_score) after_kill_adj=$(getprop ro.lmk.pressure_after_kill_min_score) heaviest=$(getprop ro.lmk.kill_heaviest_task)"
     echo "MemFree/Avl  : $(awk '/MemFree|MemAvailable|SwapFree/{printf "%s=%s ", $1, $2}' /proc/meminfo 2>/dev/null)"
     echo ""
@@ -476,6 +484,36 @@ cmd_hw_overlay() {
     esac
 }
 
+cmd_wifi() {
+    m="${1:-status}"
+    case "$m" in
+        lowlat|perf|on|1)
+            setprop persist.sys.pulsecore.wifi_lowlat 1 2>/dev/null || true
+            cmd wifi force-low-latency-mode enabled >/dev/null 2>&1 || true
+            iw dev wlan0 set power_save off >/dev/null 2>&1 || true
+            w /sys/class/net/wlan0/device/power/control on
+            echo "Wi-Fi (sc2355): LOW-LATENCY active (aggressive power-save disabled to stop RX buffering)"
+            ;;
+        balanced|powersave|off|0)
+            setprop persist.sys.pulsecore.wifi_lowlat 0 2>/dev/null || true
+            cmd wifi force-low-latency-mode disabled >/dev/null 2>&1 || true
+            iw dev wlan0 set power_save on >/dev/null 2>&1 || true
+            w /sys/class/net/wlan0/device/power/control auto
+            echo "Wi-Fi (sc2355): BALANCED power-save restored"
+            ;;
+        status)
+            v=$(getprop persist.sys.pulsecore.wifi_lowlat 2>/dev/null)
+            pm=$(read_node /sys/class/net/wlan0/device/power/control)
+            ps_out=$(iw dev wlan0 get power_save 2>/dev/null | tr '\n' ' ')
+            echo "Wi-Fi lowlat : persist=${v:-0} pm_control=$pm ${ps_out}"
+            ;;
+        *)
+            echo "Usage: pulsecore-dt wifi <lowlat|balanced|status>"
+            return 1
+            ;;
+    esac
+}
+
 cmd_blur() {
     m="${1:-}"
     case "$m" in
@@ -606,17 +644,20 @@ cmd_game_on() {
     pkg="${1:-}"
     cur_prof=$(getprop persist.sys.pulsecore.profile 2>/dev/null)
     cur_blur=$(getprop persist.sys.pulsecore.blur_mode 2>/dev/null)
+    cur_wifi=$(getprop persist.sys.pulsecore.wifi_lowlat 2>/dev/null)
     target_prof=$(getprop persist.sys.pulsecore.game_perf_profile 2>/dev/null)
     [ -n "$cur_prof" ] || cur_prof="smooth"
     [ -n "$cur_blur" ] || cur_blur="full"
+    [ -n "$cur_wifi" ] || cur_wifi="1"
     [ -n "$target_prof" ] || target_prof="gaming"
 
     if [ ! -f "$GAME_STATE" ]; then
-        printf 'PREV_PROF=%s\nPREV_BLUR=%s\n' "$cur_prof" "$cur_blur" > "$GAME_STATE" 2>/dev/null || true
+        printf 'PREV_PROF=%s\nPREV_BLUR=%s\nPREV_WIFI=%s\n' "$cur_prof" "$cur_blur" "$cur_wifi" > "$GAME_STATE" 2>/dev/null || true
     fi
 
     cmd_profile "$target_prof"
     cmd_blur off
+    cmd_wifi lowlat >/dev/null 2>&1 || true
     if [ -n "$pkg" ]; then
         cmd game mode performance "$pkg" >/dev/null 2>&1 || true
         echo "GameManager  : performance mode requested for $pkg"
@@ -629,16 +670,20 @@ cmd_game_off() {
     pkg="${1:-}"
     prev_prof="smooth"
     prev_blur="full"
+    prev_wifi="1"
     if [ -r "$GAME_STATE" ]; then
         prev_prof=$(awk -F= '/^PREV_PROF=/{print $2}' "$GAME_STATE" 2>/dev/null)
         prev_blur=$(awk -F= '/^PREV_BLUR=/{print $2}' "$GAME_STATE" 2>/dev/null)
+        prev_wifi=$(awk -F= '/^PREV_WIFI=/{print $2}' "$GAME_STATE" 2>/dev/null)
         rm -f "$GAME_STATE" 2>/dev/null || true
     fi
     [ -n "$prev_prof" ] || prev_prof="smooth"
     [ -n "$prev_blur" ] || prev_blur="full"
+    [ -n "$prev_wifi" ] || prev_wifi="1"
 
     cmd_profile "$prev_prof"
     cmd_blur "$prev_blur"
+    [ "$prev_wifi" = "1" ] && cmd_wifi lowlat >/dev/null 2>&1 || cmd_wifi balanced >/dev/null 2>&1 || true
     if [ -n "$pkg" ]; then
         cmd game mode standard "$pkg" >/dev/null 2>&1 || true
         echo "GameManager  : standard mode restored for $pkg"
@@ -661,7 +706,7 @@ cmd_verify() {
         esac
     }
 
-    echo "=== PulseCore-DT v1.3.0 Self-Verification ==="
+    echo "=== PulseCore-DT v1.3.1 Self-Verification ==="
     [ "$(getprop debug.sf.latch_unsignaled)" = "1" ] && chk PASS "debug.sf.latch_unsignaled=1 (zero touch-lag)" || chk FAIL "debug.sf.latch_unsignaled != 1"
     sf_live=$(sf_hw_overlay_live)
     sf_prop=$(getprop persist.sys.pulsecore.disable_hw_overlays)
@@ -726,7 +771,10 @@ cmd_verify() {
 
     wsf=$(read_node /proc/sys/vm/watermark_scale_factor)
     efk=$(read_node /proc/sys/vm/extra_free_kbytes)
+    cp_val=$(read_node /proc/sys/vm/compaction_proactiveness)
     [ "$wsf" != "n/a" ] && [ "$wsf" -ge 30 ] && chk PASS "VM cushion wsf=$wsf efk=${efk}KB" || chk WARN "VM cushion wsf=$wsf efk=$efk"
+    [ "$cp_val" != "n/a" ] && [ "$cp_val" -ge 5 ] && [ "$cp_val" -le 20 ] && chk PASS "compaction_proactiveness=$cp_val (CompactGuard defrag ready)" || chk WARN "compaction_proactiveness=$cp_val (recommend 10 for VSP/SkiaVK contiguous blocks)"
+    [ "$(getprop persist.sys.pulsecore.wifi_lowlat)" = "1" ] && chk PASS "Wi-Fi sc2355 low-latency mode enabled (anti-buffering)" || chk WARN "Wi-Fi sc2355 in power-save mode (run 'pulsecore-dt wifi lowlat' if video buffers)"
 
     echo "Summary: PASS=$pass WARN=$warn FAIL=$fail"
     [ "$fail" -eq 0 ]
@@ -762,6 +810,10 @@ case "${1:-}" in
     hw-overlay)
         shift
         cmd_hw_overlay "${1:-status}"
+        ;;
+    wifi)
+        shift
+        cmd_wifi "${1:-status}"
         ;;
     render)
         shift
