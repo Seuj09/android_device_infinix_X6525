@@ -300,13 +300,17 @@ on property:sys.boot_completed=1
     write /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 25
     write /sys/devices/system/cpu/cpufreq/policy0/scaling_governor ${persist.sys.pulsecore.cpugov:-pulsegov}
     write /sys/devices/system/cpu/cpufreq/policy6/scaling_governor ${persist.sys.pulsecore.cpugov:-pulsegov}
-    # Only touch GPU devfreq (never Unisoc DDR/DPU/VSP/GSP DVFS).
+    # Only touch GPU devfreq (never Unisoc DDR/DPU/VSP/GSP DVFS directly).
     # Keep 50ms polling (20ms + dvfs_period=20 caused 40Hz DVFS thrashing on Mali r40p0)
     # and keep stock Mali per-context memory pools intact.
+    # Live 50-min soak verified: js_scheduling_period=33ms (3x tighter 1-core timeslicing
+    # while r40p0 preserves 99/990/1188ms hang timeouts) + dvfs_period=50ms (1:1 PulseGPU).
     # Fallback cleanly to simple_ondemand on non-PulseCore kernels.
     write /sys/class/devfreq/23100000.gpu/governor simple_ondemand
     write /sys/class/devfreq/23100000.gpu/governor ${persist.sys.pulsecore.gpugov:-pulsegpu}
     write /sys/class/devfreq/23100000.gpu/polling_interval 50
+    write /sys/class/devfreq/23100000.gpu/device/dvfs_period 50
+    write /sys/class/devfreq/23100000.gpu/device/js_scheduling_period 33
 
     # Re-ensure dead XOS / debug daemons stay stopped after late class_start.
     stop turbopower

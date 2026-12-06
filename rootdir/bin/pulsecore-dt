@@ -93,6 +93,11 @@ Usage:
       Switch RenderEngine blur mode (darkmoon = lightweight Mali-G57 blur).
 
   pulsecore-dt hw-overlay <off|on|status>
+      Toggle Unisoc HWC multi-plane overlays (off = Mali-G57 GPU comp).
+
+  pulsecore-dt hz <auto|90|60|status>
+      Control TD4160 60/90 Hz display refresh rate (auto = dynamic 60<->90 Hz,
+      90 = locked 90 Hz, 60 = locked 60 Hz) and inspect live VBlank Hz.
       Toggle SurfaceFlinger HW Overlays (service call SurfaceFlinger 1008):
         off     Force GPU composition (fixes Unisoc HWC green flashes,
                 photo stalls & Facebook status-bar flicker on Android 16).
@@ -161,16 +166,28 @@ cmd_status() {
     gpu_cur=$(read_node /sys/class/devfreq/23100000.gpu/cur_freq)
     gpu_min=$(read_node /sys/class/devfreq/23100000.gpu/min_freq)
     gpu_poll=$(read_node /sys/class/devfreq/23100000.gpu/polling_interval)
-    echo "GPU Mali-G57 : gov=$gpu_gov cur=$gpu_cur min=$gpu_min poll=${gpu_poll}ms"
+    gpu_js=$(read_node /sys/class/devfreq/23100000.gpu/device/js_scheduling_period)
+    gpu_dvfs=$(read_node /sys/class/devfreq/23100000.gpu/device/dvfs_period)
+    echo "GPU Mali-G57 : gov=$gpu_gov cur=$gpu_cur min=$gpu_min poll=${gpu_poll}ms dvfs=${gpu_dvfs}ms js=${gpu_js}ms"
+    ddr_cur=$(read_node /sys/class/devfreq/scene-frequency/sprd-governor/ddrinfo_cur_freq)
+    disp_pfps=$(read_node /sys/class/display/panel0/panel_fps)
+    disp_afps=$(read_node /sys/class/display/dispc0/actual_fps)
+    echo "Display / DDR: panel=${disp_pfps}Hz actual=${disp_afps}Hz mode=$(getprop persist.sys.pulsecore.refresh_mode) | DDR=${ddr_cur}MHz"
     echo "top-app ucl  : min=$(read_node /dev/cpuctl/top-app/cpu.uclamp.min) ls=$(read_node /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive) | bg.max=$(read_node /dev/cpuctl/background/cpu.uclamp.max) | RT=$(read_node /proc/sys/kernel/sched_util_clamp_min_rt_default)"
     echo ""
 
-    echo "=== Audio Buffer Shield ==="
+    echo "=== Audio Buffer Shield & PulseSync-X ==="
     echo "AudioFlinger : fast_mult=$(getprop af.fast_track_multiplier) deep_media=$(getprop audio.deep_buffer.media) heap=$(getprop ro.af.client_heap_size_kbyte)KB mmap=$(getprop aaudio.mmap_policy) standby=$(getprop ro.audio.flinger_standbytime_ms)ms"
     if [ -r /sys/kernel/pulsecore/telemetry ]; then
         as_cnt=$(awk -F= '/^ms_audio_shielded=/{print $2}' /sys/kernel/pulsecore/telemetry 2>/dev/null)
         gb_val=$(awk -F= '/^pgpu_gpu_bound=/{print $2}' /sys/kernel/pulsecore/telemetry 2>/dev/null)
+        vb_hz=$(awk -F= '/^fp_disp_hz=/{print $2}' /sys/kernel/pulsecore/telemetry 2>/dev/null)
+        vb_act=$(awk -F= '/^fp_vblank_active=/{print $2}' /sys/kernel/pulsecore/telemetry 2>/dev/null)
+        ddr_t=$(awk -F= '/^pgpu_ddr_tier=/{print $2}' /sys/kernel/pulsecore/telemetry 2>/dev/null)
+        ddr_hi=$(awk -F= '/^pgpu_ddr_votes_hi=/{print $2}' /sys/kernel/pulsecore/telemetry 2>/dev/null)
+        ddr_top=$(awk -F= '/^pgpu_ddr_votes_top=/{print $2}' /sys/kernel/pulsecore/telemetry 2>/dev/null)
         echo "Kernel Shield: ms_audio_shielded=${as_cnt:-n/a} pgpu_gpu_bound=${gb_val:-n/a}"
+        echo "PulseSync-X  : vblank_hz=${vb_hz:-n/a} active=${vb_act:-n/a} | BusPulse tier=${ddr_t:-n/a} hi=${ddr_hi:-n/a} top1600=${ddr_top:-n/a}"
     fi
     echo ""
 
@@ -514,6 +531,44 @@ cmd_wifi() {
     esac
 }
 
+cmd_hz() {
+    m="${1:-status}"
+    case "$m" in
+        auto|dynamic|smooth)
+            setprop persist.sys.pulsecore.refresh_mode auto 2>/dev/null || true
+            settings put system min_refresh_rate 60.0 >/dev/null 2>&1 || true
+            settings put system peak_refresh_rate 90.0 >/dev/null 2>&1 || true
+            echo "Display Hz   : AUTO (60<->90 Hz Smooth Display; 800ms touch hold + 1500ms idle drop)"
+            ;;
+        90|max|high)
+            setprop persist.sys.pulsecore.refresh_mode 90 2>/dev/null || true
+            settings put system min_refresh_rate 90.0 >/dev/null 2>&1 || true
+            settings put system peak_refresh_rate 90.0 >/dev/null 2>&1 || true
+            echo "Display Hz   : LOCKED 90 Hz (zero TD4160 porch switch hitches)"
+            ;;
+        60|battery|low)
+            setprop persist.sys.pulsecore.refresh_mode 60 2>/dev/null || true
+            settings put system min_refresh_rate 60.0 >/dev/null 2>&1 || true
+            settings put system peak_refresh_rate 60.0 >/dev/null 2>&1 || true
+            echo "Display Hz   : LOCKED 60 Hz (lowest display/GPU power & 60fps video lock)"
+            ;;
+        status)
+            pmode=$(getprop persist.sys.pulsecore.refresh_mode 2>/dev/null)
+            smin=$(settings get system min_refresh_rate 2>/dev/null)
+            speak=$(settings get system peak_refresh_rate 2>/dev/null)
+            pfps=$(read_node /sys/class/display/panel0/panel_fps)
+            afps=$(read_node /sys/class/display/dispc0/actual_fps)
+            khz="n/a"
+            [ -r /sys/kernel/pulsecore/telemetry ] && khz=$(awk -F= '/^fp_disp_hz=/{print $2}' /sys/kernel/pulsecore/telemetry 2>/dev/null)
+            echo "Display Hz   : mode=${pmode:-auto} min=${smin:-n/a} peak=${speak:-n/a} | panel=${pfps}Hz actual=${afps}Hz vblank=${khz:-n/a}Hz"
+            ;;
+        *)
+            echo "Usage: pulsecore-dt hz <auto|90|60|status>"
+            return 1
+            ;;
+    esac
+}
+
 cmd_blur() {
     m="${1:-}"
     case "$m" in
@@ -775,6 +830,14 @@ cmd_verify() {
     [ "$wsf" != "n/a" ] && [ "$wsf" -ge 30 ] && chk PASS "VM cushion wsf=$wsf efk=${efk}KB" || chk WARN "VM cushion wsf=$wsf efk=$efk"
     [ "$cp_val" != "n/a" ] && [ "$cp_val" -ge 5 ] && [ "$cp_val" -le 20 ] && chk PASS "compaction_proactiveness=$cp_val (CompactGuard defrag ready)" || chk WARN "compaction_proactiveness=$cp_val (recommend 10 for VSP/SkiaVK contiguous blocks)"
     [ "$(getprop persist.sys.pulsecore.wifi_lowlat)" = "1" ] && chk PASS "Wi-Fi sc2355 low-latency mode enabled (anti-buffering)" || chk WARN "Wi-Fi sc2355 in power-save mode (run 'pulsecore-dt wifi lowlat' if video buffers)"
+    g_js=$(read_node /sys/class/devfreq/23100000.gpu/device/js_scheduling_period)
+    g_dvfs=$(read_node /sys/class/devfreq/23100000.gpu/device/dvfs_period)
+    [ "$g_js" = "33" ] && [ "$g_dvfs" = "50" ] && chk PASS "Mali-G57 kbase timing optimal (js_scheduling_period=33ms dvfs_period=50ms)" || chk WARN "Mali-G57 kbase timing js=${g_js}ms dvfs=${g_dvfs}ms (recommend 33/50)"
+    if [ -r /sys/kernel/pulsecore/telemetry ] && grep -q "^pgpu_ddr_tier=" /sys/kernel/pulsecore/telemetry 2>/dev/null; then
+        chk PASS "PulseSync-X kernel active (VBlank FrameRateSense + BusPulse LPDDR4X-3200)"
+    else
+        chk WARN "PulseSync-X not in running kernel (flash latest tweaks Image to enable VBlank+BusPulse)"
+    fi
 
     echo "Summary: PASS=$pass WARN=$warn FAIL=$fail"
     [ "$fail" -eq 0 ]
@@ -814,6 +877,10 @@ case "${1:-}" in
     wifi)
         shift
         cmd_wifi "${1:-status}"
+        ;;
+    hz|fps|refresh)
+        shift
+        cmd_hz "${1:-status}"
         ;;
     render)
         shift
