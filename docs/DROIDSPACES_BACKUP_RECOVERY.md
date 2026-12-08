@@ -11,7 +11,7 @@ Step-by-step recovery guide for backing up **Droidspaces** containers from **Ora
 | Purpose | Path on Android |
 | --- | --- |
 | Base directory | `/data/local/Droidspaces/` |
-| Container configs & `.img` rootfs | `/data/local/Droidspaces/Containers/<container_name>/` |
+| Container configs & `.img` rootfs | `/data/local/Droidspaces/Containers/<name>/` (`container.config` + `rootfs.img`) |
 | App snapshots / backups | `/data/local/Droidspaces/Backups/` |
 | Rootfs templates | `/data/local/Droidspaces/rootfs/` |
 
@@ -37,6 +37,10 @@ dmesg | grep -iE 'f2fs|mmc|i/o error|enospc|corrupt|read-only|remount' | tail -n
 ```
 
 Replace `/external_sd` in the commands below with your actual SD card mount path if different.
+
+> **X6525 OrangeFox notes (verified on device):**
+> - Decrypted `/data` mounts on `/dev/block/dm-9` (`f2fs`). Seeing `F2FS-fs (mmcblk0p73): Magic Mismatch` in recovery `dmesg` is **normal** — raw `userdata` is encrypted behind `dm-9` (`dm-default-key`). Look for `F2FS-fs (dm-9): Mounted with checkpoint version = ...` to confirm `/data` is healthy.
+> - External SD card (`/dev/block/mmcblk1`) mounts at `/external_sd`. If `mount` shows `type fuseblk` (exFAT/NTFS), there is **no 4 GB file limit** (use Option A below). If `type vfat` (FAT32), use Option B.
 
 ---
 
@@ -73,7 +77,16 @@ Also copy anything else you want to keep from `/data/media/0/` (`DCIM`, `Downloa
 
 ---
 
-## 4. Step 3 — Format Data & Boot Fresh Android
+## 4. Step 3 — Optional Pre-Wipe Triage OR Format Data
+
+If `/data` (`dm-9`) mounted cleanly with plenty of free space and zero `mmcblk0` I/O errors, the bootloop may just be corrupted ART/Dalvik cache or a broken KernelSU module state from the crash. **After verifying your backup above**, you can optionally try booting once without wiping:
+
+```sh
+for m in /data/adb/modules/*; do [ -d "$m" ] && touch "$m/disable"; done
+rm -rf /data/dalvik-cache/*
+```
+
+Reboot to System to test. If apps still crash or you prefer a completely clean slate:
 
 1. In OrangeFox: **Wipe → Format Data → type `yes`**.
 2. **Reboot → System** and complete Android setup.
@@ -93,17 +106,17 @@ tar -Sxzf /storage/XXXX-XXXX/droidspaces_backup/Droidspaces.tar.gz -C /data/loca
 cat /storage/XXXX-XXXX/droidspaces_backup/Droidspaces.tar.gz.part_* | tar -Sxzf - -C /data/local
 # (If tar rejects -S, re-run with -xzf instead.)
 
-# 2. Repair ext4 filesystem corruption inside the .img (fixes "failed to mount .img")
-e2fsck -fy /data/local/Droidspaces/Containers/<container_name>/<image>.img
+# 2. Repair ext4 filesystem corruption inside rootfs.img (fixes "failed to mount .img")
+e2fsck -fy /data/local/Droidspaces/Containers/<container_name>/rootfs.img
 
 # 3. Clear stray immutable flags & restore required Android SELinux context
 chattr -R -i /data/local/Droidspaces/Containers/<container_name> 2>/dev/null || true
-chcon u:object_r:vold_data_file:s0 /data/local/Droidspaces/Containers/<container_name>/<image>.img
+chcon u:object_r:vold_data_file:s0 /data/local/Droidspaces/Containers/<container_name>/rootfs.img
 ```
 
-Open Droidspaces and start the container — it will load `container.config` and mount the repaired `.img`.
+Open Droidspaces and start the container — it will load `container.config` and mount the repaired `rootfs.img`.
 
-> **Tip:** If you extracted without `-S` and want to reclaim sparse zero blocks inside `/data` afterward, run `fallocate -d /data/local/Droidspaces/Containers/<container_name>/<image>.img` (when the container is stopped).
+> **Tip:** If you extracted without `-S` and want to reclaim sparse zero blocks inside `/data` afterward, run `fallocate -d /data/local/Droidspaces/Containers/<container_name>/rootfs.img` (when the container is stopped).
 
 ---
 
