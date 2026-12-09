@@ -76,8 +76,8 @@ done
   dd if="/data/local/Droidspaces/Containers/$NAME/rootfs.img" bs=4k conv=noerror,sync 2>/tmp/dd_err.log \
     | dd of="/external_sd/droidspaces_backup/$NAME/rootfs.img" bs=4M
   sync
-  echo "Source bytes : $(wc -c < "/data/local/Droidspaces/Containers/$NAME/rootfs.img")"
-  echo "Backup bytes : $(wc -c < "/external_sd/droidspaces_backup/$NAME/rootfs.img")"
+  echo "Source bytes : $(stat -c %s "/data/local/Droidspaces/Containers/$NAME/rootfs.img")"
+  echo "Backup bytes : $(stat -c %s "/external_sd/droidspaces_backup/$NAME/rootfs.img")"
   echo "Read errors  : $(grep -c 'I/O error' /tmp/dd_err.log)"
   ```
   > **Why `bs=4k` piped to `bs=4M` (NOT `bs=64k` directly)?**
