@@ -322,6 +322,66 @@ chcon u:object_r:vold_data_file:s0 "/data/local/Droidspaces/Containers/$NAME/roo
 
 > **Tip:** Once you start the fresh container in Droidspaces, all your repos and builds will be neatly named inside `/root/restored/`! Keep the SD card backup (`droidspaces_backup/new/rootfs.img`) until you've confirmed nothing else is missing.
 
+#### Step 4 — Optional: Locate & Back Up Antigravity (`agy`) Sessions (`.pb`), Configs, Skills & Extra Brains
+
+To check whether your resumable `agy` conversation files (`*.pb`), `mcp_config.json`, `GEMINI.md`, `skills`, `rules`, and extra brain folders (e.g., `#376968`) survived on the SD backup:
+
+```sh
+NAME="new"
+SD="$(ls -d /mnt/media_rw/*-* 2>/dev/null | head -n 1)"
+[ -z "$SD" ] && SD="$(ls -d /storage/*-* 2>/dev/null | head -n 1)"
+
+mkdir -p /data/local/tmp/old_ds
+mount | grep -q '/data/local/tmp/old_ds' || \
+  mount -t ext4 -o ro,loop "$SD/droidspaces_backup/$NAME/rootfs.img" /data/local/tmp/old_ds
+
+echo "=== AGY SESSIONS (.pb), CONFIGS, SKILLS & RULES ==="
+find /data/local/tmp/old_ds/lost+found \
+  \( -name '*.pb' -o -name 'mcp_config.json' -o -name 'GEMINI.md' \
+     -o -name 'conversations' -o -name 'knowledge' -o -name 'antigravity-cli' \
+     -o -name 'skills' -o -name 'rules' \) 2>/dev/null \
+  | grep -vE '/#(212993|386337)(/|$)' | head -n 60
+```
+
+Then (with container `new` **Stopped** in Droidspaces), back up all found `agy` files and any remaining brain dirs into `/root/restored/agy_session_backup/` inside the new container:
+
+```sh
+NAME="new"
+mkdir -p /data/local/tmp/new_ds
+mount -t ext4 -o loop "/data/local/Droidspaces/Containers/$NAME/rootfs.img" /data/local/tmp/new_ds
+
+OUT="/data/local/tmp/new_ds/root/restored/agy_session_backup"
+mkdir -p "$OUT/pb" "$OUT/configs" "$OUT/extra_brains"
+
+# Copy any remaining brain folder (e.g. #376968)
+for b in '#376968'; do
+  [ -d "/data/local/tmp/old_ds/lost+found/$b" ] && \
+    cp -a "/data/local/tmp/old_ds/lost+found/$b" "$OUT/extra_brains/$b"
+done
+
+# Copy any recovered .pb conversation state files
+find /data/local/tmp/old_ds/lost+found -type f -name '*.pb' 2>/dev/null \
+  | grep -vE '/#(212993|386337)(/|$)' | while read p; do
+    cp -a "$p" "$OUT/pb/"
+done
+
+# Copy any recovered mcp_config.json, GEMINI.md, conversations, knowledge, skills, rules
+find /data/local/tmp/old_ds/lost+found \
+  \( -name 'mcp_config.json' -o -name 'GEMINI.md' -o -name 'conversations' -o -name 'knowledge' -o -name 'skills' -o -name 'rules' \) \
+  2>/dev/null | grep -vE '/#(212993|386337)(/|$)' | while read item; do
+    base="$(basename "$item")"
+    parent="$(basename "$(dirname "$item")")"
+    cp -a "$item" "$OUT/configs/${parent}_${base}"
+done
+
+ls -la "$OUT" "$OUT/pb" "$OUT/configs" "$OUT/extra_brains"
+
+sync
+umount /data/local/tmp/new_ds
+umount /data/local/tmp/old_ds
+chcon u:object_r:vold_data_file:s0 "/data/local/Droidspaces/Containers/$NAME/rootfs.img"
+```
+
 ---
 
 ## 6. Preventing Future `.img` / `/data` Corruption on X6525
