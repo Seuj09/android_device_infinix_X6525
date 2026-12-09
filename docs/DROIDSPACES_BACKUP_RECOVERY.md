@@ -171,11 +171,19 @@ Reboot to System to test. If apps still crash or you prefer a completely clean s
 
 ## 5. Step 4 — Restore & Repair the Container `.img`
 
-Open a root shell (`su`) on Android (find your SD card ID with `ls /storage/` and set `SD` and `NAME` below):
+> **Which section should you follow?**
+> - If `mount -o ro,loop` in Step 2 showed your normal `/root`, `/home`, `/etc`, `/usr` → follow **Section 5A** below (direct container restore).
+> - If `mount -o ro,loop` only showed `lost+found/` (root inode 2 was lost) → **skip 5A** and jump straight to **Section 5B** below!
+
+### 5A. Direct Full-Container Restore (when `/` tree is intact)
+
+Open a global-namespace root shell (`su -mm`) on Android:
 
 ```sh
-SD="/storage/XXXX-XXXX"
 NAME="new"
+SD="$(ls -d /mnt/media_rw/*-* 2>/dev/null | head -n 1)"
+[ -z "$SD" ] && SD="$(ls -d /storage/*-* 2>/dev/null | head -n 1)"
+echo "Detected SD: $SD"
 
 # 1. Restore container.config & rootfs.img into /data/local/Droidspaces/Containers/$NAME/
 mkdir -p "/data/local/Droidspaces/Containers/$NAME"
@@ -202,24 +210,78 @@ chcon u:object_r:vold_data_file:s0 "/data/local/Droidspaces/Containers/$NAME/roo
 
 Open Droidspaces and start the container — it will load `container.config` and mount the repaired `rootfs.img`.
 
-### 5B. Extracting Files from `lost+found` into a Fresh Container (if root inode 2 was lost)
+### 5B. Restoring on Android from `lost+found` into a Fresh Container (when root inode 2 was lost)
 
-If `e2fsck` moved your directories into `lost+found/#<inode>` (because Block Group 0 was unreadable), **do not boot that `rootfs.img` directly as an OS** — instead, create a **brand-new clean container** in Droidspaces, then mount your repaired SD backup read-only and copy your recovered `/home`, `/root`, configs, and project folders straight into the new container:
+If `e2fsck` moved your files into `lost+found/#<inode>` (because Block Group 0 was unreadable), **do not boot the old `rootfs.img` directly as an OS** — its `/` system layout (`/bin`, `/etc`, `/usr`) is scattered by inode. Instead, create a **brand-new clean container** in Droidspaces and pull your intact `/root`, `/home`, `agy` configs, Git repos, and videos straight out of the SD backup.
+
+#### Step 1 — Reinstall Droidspaces & Check Old Container Settings
+
+1. Restore KernelSU Manager (grant root to Termux or ADB shell) and install the **Droidspaces** app.
+2. Open a **global-namespace root shell** (`su -mm` in Termux, or `adb shell` → `su -mm`) and auto-detect your SD card's real mount path (on Android 16, loop-mounting from `/storage/XXXX-XXXX` FUSE often fails — **`/mnt/media_rw/XXXX-XXXX`** is the real underlying mount):
 
 ```sh
-SD="/storage/XXXX-XXXX"
-mkdir -p /data/local/tmp/old_ds
-mount -o ro,loop "$SD/droidspaces_backup/new/rootfs.img" /data/local/tmp/old_ds
-
-# Find your recovered folders inside lost+found (sizes in KB, toybox-compatible)
-du -sk /data/local/tmp/old_ds/lost+found/* 2>/dev/null | sort -rn | head -n 25
-find /data/local/tmp/old_ds/lost+found -maxdepth 3 \( -name '.bashrc' -o -name '.git' -o -name '*.mp4' \) 2>/dev/null | head -n 40
-
-# Copy whatever recovered folder you need (replace #INODE and destination)
-# cp -a /data/local/tmp/old_ds/lost+found/#INODE /sdcard/Recovered_Projects/
-
-umount /data/local/tmp/old_ds
+NAME="new"
+SD="$(ls -d /mnt/media_rw/*-* 2>/dev/null | head -n 1)"
+[ -z "$SD" ] && SD="$(ls -d /storage/*-* 2>/dev/null | head -n 1)"
+echo "Detected SD: $SD"
+echo "=== OLD container.config ==="
+cat "$SD/droidspaces_backup/$NAME/container.config"
 ```
+
+3. In the **Droidspaces** app, create a **fresh container** (e.g., named `new`, matching the distro/arch from `container.config` above — consider 12–16 GB if you edit video). Start it once so it initializes cleanly, then **Stop** it in Droidspaces before Step 3.
+
+#### Step 2 — Mount Old SD Backup Read-Only & Identify Your Files
+
+In the same `su -mm` root shell:
+
+```sh
+NAME="new"
+SD="$(ls -d /mnt/media_rw/*-* 2>/dev/null | head -n 1)"
+[ -z "$SD" ] && SD="$(ls -d /storage/*-* 2>/dev/null | head -n 1)"
+
+mkdir -p /data/local/tmp/old_ds
+mount -t ext4 -o ro,loop "$SD/droidspaces_backup/$NAME/rootfs.img" /data/local/tmp/old_ds
+
+echo "=== 1. TOP 25 LARGEST RECOVERED DIRS (KB) ==="
+du -sk /data/local/tmp/old_ds/lost+found/* 2>/dev/null | sort -rn | head -n 25
+
+echo "=== 2. RECOVERED GIT REPOS (INODE -> REMOTE URL) ==="
+grep -H 'url =' /data/local/tmp/old_ds/lost+found/*/.git/config 2>/dev/null
+grep -H 'url =' /data/local/tmp/old_ds/lost+found/*/*/.git/config 2>/dev/null
+
+echo "=== 3. HOME / DOTFILES / AGY / VIDEOS ==="
+find /data/local/tmp/old_ds/lost+found -maxdepth 3 \
+  \( -name '.bashrc' -o -name '.ssh' -o -name '*agy*' -o -name '*.mp4' -o -name '*.mkv' -o -name '*.mov' \) \
+  2>/dev/null | head -n 40
+```
+
+#### Step 3 — Copy Recovered Data into Your Fresh Container (Preserves Linux Permissions & `.git`)
+
+Make sure your fresh Droidspaces container is **Stopped**, then mount its `rootfs.img` and copy your verified `#INODE` folders directly into `/root/recovered/` inside the new container (unlike `/sdcard` FUSE, copying ext4 → ext4 preserves Linux permissions, executables, symlinks, and hidden dotfiles):
+
+```sh
+NAME="new"
+mkdir -p /data/local/tmp/new_ds
+mount -t ext4 -o loop "/data/local/Droidspaces/Containers/$NAME/rootfs.img" /data/local/tmp/new_ds
+mkdir -p /data/local/tmp/new_ds/root/recovered
+
+# Example: copy specific recovered inodes you identified in Step 2
+# (edit the list of INODES below to match what you want to keep!)
+for id in '#245968' '#376866' '#376974' '#377139' '#377279' '#377521' '#393814' '#402551'; do
+  [ -e "/data/local/tmp/old_ds/lost+found/$id" ] && \
+    cp -a "/data/local/tmp/old_ds/lost+found/$id" "/data/local/tmp/new_ds/root/recovered/"
+done
+
+ls -la /data/local/tmp/new_ds/root/recovered/
+
+# Clean unmount & restore SELinux label before starting Droidspaces
+sync
+umount /data/local/tmp/new_ds
+umount /data/local/tmp/old_ds
+chcon u:object_r:vold_data_file:s0 "/data/local/Droidspaces/Containers/$NAME/rootfs.img"
+```
+
+> **Tip:** Once you start the fresh container in Droidspaces, everything you copied will be waiting in `/root/recovered/` where you can rename each `#INODE` back to its real project/folder name and move `.bashrc`, `.ssh`, `agy`, and repos into place. Keep the SD card backup (`droidspaces_backup/new/rootfs.img`) until you've confirmed nothing else is missing!
 
 ---
 
