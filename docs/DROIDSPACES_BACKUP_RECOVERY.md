@@ -155,6 +155,15 @@ rm -rf /data/dalvik-cache/*
 Reboot to System to test. If apps still crash or you prefer a completely clean slate:
 
 1. In OrangeFox: **Wipe → Format Data → type `yes`**.
+   - **If you see `E:Error deleting crypt block device ... Unable to format to remove encryption`:** something still holds `/data` (`dm-9`) open. Fix with either:
+     - **In OrangeFox (no PC):** Tap **Reboot → Recovery** → if asked for PIN/password, tap **Cancel** (keeps `dm-9` unmounted) → immediately run **Wipe → Format Data → `yes`**.
+     - **Or via Fastboot (fastest, 100% clean FBE reset):** Tap **Reboot → Bootloader** (`adb reboot bootloader`), then run on PC:
+       ```sh
+       fastboot erase userdata
+       fastboot erase metadata
+       fastboot reboot
+       ```
+       *(Android `init`/`vold` automatically formats clean F2FS `/data` and `/metadata` on first boot.)*
 2. **Reboot → System** and complete Android setup.
 3. Restore KernelSU root and reinstall the **Droidspaces** app (do **not** recreate/overwrite your old container name yet).
 
