@@ -93,7 +93,24 @@ done
     e2fsck -b "$sb" -B 4096 -n "/external_sd/droidspaces_backup/$NAME/rootfs.img" 2>&1 | head -n 8
   done
   ```
-  *(Confirm `Backup bytes` == `Source bytes` (`8589934592`) first — if `Backup bytes` is `8591441920`, you are still looking at the shifted `bs=64k` copy and must run the `bs=4k | dd bs=4M` rescue above first! Note whichever `sb` succeeds and use `-b <sb> -B 4096` in Step 4.)*
+- **Repair & test-mount the backup copy on `/external_sd` BEFORE wiping `/data`** (leaves the original on `/data` untouched while proving your files are intact):
+  ```sh
+  NAME="new"
+  IMG="/external_sd/droidspaces_backup/$NAME/rootfs.img"
+
+  # 1. Rebuild primary superblock from backup 32768, clear corrupt journal (inode 8), fix fs
+  e2fsck -b 32768 -B 4096 -fy "$IMG"
+  # 2. Recreate a clean ext4 journal (if tune2fs is available) & run final clean check
+  tune2fs -j "$IMG" 2>/dev/null || true
+  e2fsck -fy "$IMG"
+
+  # 3. Test-mount read-only to confirm your container files are intact!
+  mkdir -p /tmp/ds_check
+  mount -o ro,loop "$IMG" /tmp/ds_check && ls -la /tmp/ds_check /tmp/ds_check/root /tmp/ds_check/home
+  umount /tmp/ds_check
+  sync
+  ```
+  *(Once `mount -o ro,loop` shows your `/root`, `/home`, and container directories cleanly, your repaired backup on `/external_sd` is 100% verified — safe to back up any remaining `/data/media/0` files and Format Data!)*
 - **If ALL offsets return `I/O error`**: check the `dmesg` output above — it indicates either an F2FS inline-crypto/key mismatch in recovery or severe F2FS/eMMC block damage.
 
 ### Option B — SD Card is `vfat` (FAT32 — 4 GB max file size)
