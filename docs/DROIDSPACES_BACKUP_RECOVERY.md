@@ -83,12 +83,17 @@ done
   > **Why `bs=4k` piped to `bs=4M` (NOT `bs=64k` directly)?**
   > With `bs=64k`, a bad 4 KB page mid-chunk causes a short/partial read that `conv=sync` pads to 64 KB, shifting all subsequent blocks out of alignment (breaking ext4 superblock/inode offsets). Reading at exact `PAGE_SIZE` (`bs=4k`) produces **zero partial reads** and an **exact byte-for-byte aligned** image, while piping into `dd bs=4M` keeps SD card writes fast (~6–8 min) and avoids terminal spam.
 
-- **Verify the rescued `.img` BEFORE wiping `/data`** (read-only check using ext4 backup superblock `32768`):
+- **Verify byte alignment & find a valid backup superblock BEFORE wiping `/data`** (read-only check across all standard 4 KB-block ext4 backup superblocks):
   ```sh
   NAME="new"
-  e2fsck -b 32768 -n "/external_sd/droidspaces_backup/$NAME/rootfs.img" 2>&1 | head -n 40
+  echo "Source bytes : $(stat -c %s "/data/local/Droidspaces/Containers/$NAME/rootfs.img")"
+  echo "Backup bytes : $(stat -c %s "/external_sd/droidspaces_backup/$NAME/rootfs.img")"
+  for sb in 32768 98304 163840 229376 294912 819200 884736 1605632; do
+    echo "--- trying backup superblock $sb ---"
+    e2fsck -b "$sb" -n "/external_sd/droidspaces_backup/$NAME/rootfs.img" 2>&1 | head -n 8
+  done
   ```
-  *(If `Backup bytes` equals `Source bytes` and `e2fsck -b 32768 -n` recognizes the ext4 filesystem and starts scanning Pass 1/2/3/4/5, your backup is aligned and recoverable — safe to Format Data!)*
+  *(First confirm `Backup bytes` == `Source bytes` (`8589934592`). If `32768` says `Bad magic number`, one of the other backup superblocks — e.g., `98304`, `163840`, `229376`, `294912`, `819200`, `884736`, or `1605632` — will report the ext4 filesystem and begin Pass 1! Note whichever `sb` succeeds and use `-b <sb>` in Step 4.)*
 - **If ALL offsets return `I/O error`**: check the `dmesg` output above — it indicates either an F2FS inline-crypto/key mismatch in recovery or severe F2FS/eMMC block damage.
 
 ### Option B — SD Card is `vfat` (FAT32 — 4 GB max file size)
