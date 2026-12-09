@@ -110,7 +110,23 @@ done
   umount /tmp/ds_check
   sync
   ```
-  *(Once `mount -o ro,loop` shows your `/root`, `/home`, and container directories cleanly, your repaired backup on `/external_sd` is 100% verified — safe to back up any remaining `/data/media/0` files and Format Data!)*
+  *(If `mount -o ro,loop` shows your normal `/root` and `/home`, the container is bootable as-is! **If `/` only shows `lost+found` with hundreds of entries**, that means Block Group 0 / root inode 2 was damaged so `e2fsck` moved your intact subtrees into `lost+found/#<inode>` with all inner filenames preserved — see **Section 5B** below to extract your data into a fresh container!)*
+
+### Inspecting `lost+found` (if `/` only contains `lost+found`)
+```sh
+mkdir -p /tmp/ds_check
+mount -o ro,loop /external_sd/droidspaces_backup/new/rootfs.img /tmp/ds_check
+
+# Show the biggest recovered directories (your /home, /root, /usr, projects)
+du -sh /tmp/ds_check/lost+found/* 2>/dev/null | sort -hr | head -n 25
+
+# Locate personal dirs/files (home/root dotfiles, git repos, videos, agy)
+find /tmp/ds_check/lost+found -maxdepth 3 \
+  \( -name '.bashrc' -o -name '.profile' -o -name '.ssh' -o -name '.git' -o -name '*.mp4' -o -name '*.mkv' -o -name '*agy*' \) \
+  2>/dev/null | head -n 40
+
+umount /tmp/ds_check
+```
 - **If ALL offsets return `I/O error`**: check the `dmesg` output above — it indicates either an F2FS inline-crypto/key mismatch in recovery or severe F2FS/eMMC block damage.
 
 ### Option B — SD Card is `vfat` (FAT32 — 4 GB max file size)
@@ -176,6 +192,25 @@ chcon u:object_r:vold_data_file:s0 "/data/local/Droidspaces/Containers/$NAME/roo
 ```
 
 Open Droidspaces and start the container — it will load `container.config` and mount the repaired `rootfs.img`.
+
+### 5B. Extracting Files from `lost+found` into a Fresh Container (if root inode 2 was lost)
+
+If `e2fsck` moved your directories into `lost+found/#<inode>` (because Block Group 0 was unreadable), **do not boot that `rootfs.img` directly as an OS** — instead, create a **brand-new clean container** in Droidspaces, then mount your repaired SD backup read-only and copy your recovered `/home`, `/root`, configs, and project folders straight into the new container:
+
+```sh
+SD="/storage/XXXX-XXXX"
+mkdir -p /data/local/tmp/old_ds
+mount -o ro,loop "$SD/droidspaces_backup/new/rootfs.img" /data/local/tmp/old_ds
+
+# Find your recovered folders inside lost+found
+du -sh /data/local/tmp/old_ds/lost+found/* 2>/dev/null | sort -hr | head -n 25
+find /data/local/tmp/old_ds/lost+found -maxdepth 3 \( -name '.bashrc' -o -name '.git' -o -name '*.mp4' \) 2>/dev/null | head -n 40
+
+# Copy whatever recovered folder you need (replace #INODE and destination)
+# cp -a /data/local/tmp/old_ds/lost+found/#INODE /sdcard/Recovered_Projects/
+
+umount /data/local/tmp/old_ds
+```
 
 ---
 
