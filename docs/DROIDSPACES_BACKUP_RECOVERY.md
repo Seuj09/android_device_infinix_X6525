@@ -263,26 +263,55 @@ find /data/local/tmp/old_ds/lost+found \
   \( -name '.bash_history' -o -name '.zsh_history' -o -name '.gemini' -o -name 'workspaces' \
      -o -name 'id_rsa' -o -name 'id_ed25519' -o -name '*.mp4' -o -name '*.mkv' -o -name '*.mov' -o -name '*.webm' \) \
   2>/dev/null | head -n 50
+
+echo "=== 4. PROJECT / REMOTION / AGY BRAINS / STANDALONE FILES (>1MB) ==="
+find /data/local/tmp/old_ds/lost+found -maxdepth 3 \( -name 'remotion*' -o -name '.system_generated' -o -name '*.tsx' \) 2>/dev/null | head -n 40
+for f in /data/local/tmp/old_ds/lost+found/#*; do
+  [ -f "$f" ] || continue
+  sz=$(stat -c %s "$f" 2>/dev/null || echo 0)
+  if [ "$sz" -gt 1048576 ]; then
+    hdr="$(dd if="$f" bs=16 count=1 2>/dev/null | tr -cd '\40-\176')"
+    echo "$((sz / 1048576))MB FILE  $f  header=[$hdr]"
+  fi
+done
 ```
 
-#### Step 3 — Copy Recovered Data into Your Fresh Container (Preserves Linux Permissions & `.git`)
+> **Reading the header preview of standalone files:**
+> - `ftyp` / `moov` → **MP4 / MOV video file**
+> - `ELF` → Linux executable/shared library (can skip — reinstall via `apt`/`npm`)
+> - `SQLite format 3` → database (e.g., `agy` / VS Code state)
+> - `PK` → `.zip` archive
 
-Make sure your fresh Droidspaces container is **Stopped**, then mount its `rootfs.img` and copy your verified `#INODE` folders directly into `/root/recovered/` inside the new container (unlike `/sdcard` FUSE, copying ext4 → ext4 preserves Linux permissions, executables, symlinks, and hidden dotfiles):
+#### Step 3 — Copy & Rename Your Verified Folders into Your Fresh Container (Preserves Linux Permissions & `.git`)
+
+Make sure your fresh Droidspaces container is **Stopped**, then mount its `rootfs.img` and copy each identified `#INODE` **with its real human-readable folder name** (not raw `#INODE` names!) straight into `/root/restored/` inside the new container (ext4 → ext4 preserves Linux permissions, executables, symlinks, and `.git` metadata):
 
 ```sh
 NAME="new"
 mkdir -p /data/local/tmp/new_ds
 mount -t ext4 -o loop "/data/local/Droidspaces/Containers/$NAME/rootfs.img" /data/local/tmp/new_ds
-mkdir -p /data/local/tmp/new_ds/root/recovered
 
-# Example: copy specific recovered inodes you identified in Step 2
-# (edit the list of INODES below to match what you want to keep!)
-for id in '#245968' '#376866' '#376974' '#377139' '#377279' '#377521' '#393814' '#402551'; do
-  [ -e "/data/local/tmp/old_ds/lost+found/$id" ] && \
-    cp -a "/data/local/tmp/old_ds/lost+found/$id" "/data/local/tmp/new_ds/root/recovered/"
+# Remove any earlier raw #INODE copies if present, then restore with clean names
+rm -rf /data/local/tmp/new_ds/root/recovered
+DEST="/data/local/tmp/new_ds/root/restored"
+mkdir -p "$DEST" "$DEST/agy_brains"
+
+# Example mapping verified via Step 2 (adjust inode -> name to match your scan output)
+cp -a '/data/local/tmp/old_ds/lost+found/#376974' "$DEST/PulseCore"
+cp -a '/data/local/tmp/old_ds/lost+found/#377139' "$DEST/android_kernel_ums9230"
+cp -a '/data/local/tmp/old_ds/lost+found/#377279' "$DEST/android_device_infinix_X6525"
+cp -a '/data/local/tmp/old_ds/lost+found/#377521' "$DEST/android_vendor_infinix_X6525"
+cp -a '/data/local/tmp/old_ds/lost+found/#393814' "$DEST/edk2-sprd"
+cp -a '/data/local/tmp/old_ds/lost+found/#402551' "$DEST/edk2_m5a"
+cp -a '/data/local/tmp/old_ds/lost+found/#386287' "$DEST/edk2-x6525-builds"
+
+# Copy any Antigravity (agy) conversation brain directories
+for b in '#376987' '#393617' '#377184'; do
+  [ -d "/data/local/tmp/old_ds/lost+found/$b" ] && \
+    cp -a "/data/local/tmp/old_ds/lost+found/$b" "$DEST/agy_brains/$b"
 done
 
-ls -la /data/local/tmp/new_ds/root/recovered/
+ls -la "$DEST"
 
 # Clean unmount & restore SELinux label before starting Droidspaces
 sync
@@ -291,7 +320,7 @@ umount /data/local/tmp/old_ds
 chcon u:object_r:vold_data_file:s0 "/data/local/Droidspaces/Containers/$NAME/rootfs.img"
 ```
 
-> **Tip:** Once you start the fresh container in Droidspaces, everything you copied will be waiting in `/root/recovered/` where you can rename each `#INODE` back to its real project/folder name and move `.bashrc`, `.ssh`, `agy`, and repos into place. Keep the SD card backup (`droidspaces_backup/new/rootfs.img`) until you've confirmed nothing else is missing!
+> **Tip:** Once you start the fresh container in Droidspaces, all your repos and builds will be neatly named inside `/root/restored/`! Keep the SD card backup (`droidspaces_backup/new/rootfs.img`) until you've confirmed nothing else is missing.
 
 ---
 
