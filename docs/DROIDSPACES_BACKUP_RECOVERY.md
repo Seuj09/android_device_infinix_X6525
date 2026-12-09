@@ -230,9 +230,11 @@ cat "$SD/droidspaces_backup/$NAME/container.config"
 
 3. In the **Droidspaces** app, create a **fresh container** (e.g., named `new`, matching the distro/arch from `container.config` above — consider 12–16 GB if you edit video). Start it once so it initializes cleanly, then **Stop** it in Droidspaces before Step 3.
 
-#### Step 2 — Mount Old SD Backup Read-Only & Identify Your Files
+#### Step 2 — Mount the SD Backup Read-Only & Map Which `#INODE` Is Which Folder
 
-In the same `su -mm` root shell:
+> **Important:** Don't blindly copy sample `#INODE` numbers without inspecting them first — for example, a folder with `.bashrc` and `.profile` can just be `/etc/skel`, while your real `/root`, `/home`, `.gemini` (`agy`), repos, and video projects live under other `#INODE` numbers inside `lost+found/`.
+
+In the same `su -mm` root shell, run this deep scan to preview the top 30 largest folders and locate every real user directory at any depth:
 
 ```sh
 NAME="new"
@@ -240,19 +242,27 @@ SD="$(ls -d /mnt/media_rw/*-* 2>/dev/null | head -n 1)"
 [ -z "$SD" ] && SD="$(ls -d /storage/*-* 2>/dev/null | head -n 1)"
 
 mkdir -p /data/local/tmp/old_ds
-mount -t ext4 -o ro,loop "$SD/droidspaces_backup/$NAME/rootfs.img" /data/local/tmp/old_ds
+mount | grep -q '/data/local/tmp/old_ds' || \
+  mount -t ext4 -o ro,loop "$SD/droidspaces_backup/$NAME/rootfs.img" /data/local/tmp/old_ds
 
-echo "=== 1. TOP 25 LARGEST RECOVERED DIRS (KB) ==="
-du -sk /data/local/tmp/old_ds/lost+found/* 2>/dev/null | sort -rn | head -n 25
+echo "=== 1. TOP 30 LARGEST DIRS (MB) + CONTENTS PREVIEW ==="
+du -sk /data/local/tmp/old_ds/lost+found/* 2>/dev/null | sort -rn | head -n 30 | while read kb path; do
+  mb=$((kb / 1024))
+  preview="$(ls -A "$path" 2>/dev/null | head -n 6 | tr '\n' ' ')"
+  echo "${mb}MB  $path  -->  $preview"
+done
 
-echo "=== 2. RECOVERED GIT REPOS (INODE -> REMOTE URL) ==="
-grep -H 'url =' /data/local/tmp/old_ds/lost+found/*/.git/config 2>/dev/null
-grep -H 'url =' /data/local/tmp/old_ds/lost+found/*/*/.git/config 2>/dev/null
+echo "=== 2. ALL GIT REPOS (ANY DEPTH -> REMOTE URL) ==="
+find /data/local/tmp/old_ds/lost+found -type d -name '.git' 2>/dev/null | while read g; do
+  url="$(grep 'url =' "$g/config" 2>/dev/null | head -n 1)"
+  echo "$g : $url"
+done
 
-echo "=== 3. HOME / DOTFILES / AGY / VIDEOS ==="
-find /data/local/tmp/old_ds/lost+found -maxdepth 3 \
-  \( -name '.bashrc' -o -name '.ssh' -o -name '*agy*' -o -name '*.mp4' -o -name '*.mkv' -o -name '*.mov' \) \
-  2>/dev/null | head -n 40
+echo "=== 3. REAL HOME / HISTORY / GEMINI / SSH / VIDEOS (ANY DEPTH) ==="
+find /data/local/tmp/old_ds/lost+found \
+  \( -name '.bash_history' -o -name '.zsh_history' -o -name '.gemini' -o -name 'workspaces' \
+     -o -name 'id_rsa' -o -name 'id_ed25519' -o -name '*.mp4' -o -name '*.mkv' -o -name '*.mov' -o -name '*.webm' \) \
+  2>/dev/null | head -n 50
 ```
 
 #### Step 3 — Copy Recovered Data into Your Fresh Container (Preserves Linux Permissions & `.git`)
