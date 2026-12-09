@@ -117,8 +117,8 @@ done
 mkdir -p /tmp/ds_check
 mount -o ro,loop /external_sd/droidspaces_backup/new/rootfs.img /tmp/ds_check
 
-# Show the biggest recovered directories (your /home, /root, /usr, projects)
-du -sh /tmp/ds_check/lost+found/* 2>/dev/null | sort -hr | head -n 25
+# Show the biggest recovered directories in KB (toybox-compatible sort -rn)
+du -sk /tmp/ds_check/lost+found/* 2>/dev/null | sort -rn | head -n 25
 
 # Locate personal dirs/files (home/root dotfiles, git repos, videos, agy)
 find /tmp/ds_check/lost+found -maxdepth 3 \
@@ -202,8 +202,8 @@ SD="/storage/XXXX-XXXX"
 mkdir -p /data/local/tmp/old_ds
 mount -o ro,loop "$SD/droidspaces_backup/new/rootfs.img" /data/local/tmp/old_ds
 
-# Find your recovered folders inside lost+found
-du -sh /data/local/tmp/old_ds/lost+found/* 2>/dev/null | sort -hr | head -n 25
+# Find your recovered folders inside lost+found (sizes in KB, toybox-compatible)
+du -sk /data/local/tmp/old_ds/lost+found/* 2>/dev/null | sort -rn | head -n 25
 find /data/local/tmp/old_ds/lost+found -maxdepth 3 \( -name '.bashrc' -o -name '.git' -o -name '*.mp4' \) 2>/dev/null | head -n 40
 
 # Copy whatever recovered folder you need (replace #INODE and destination)
