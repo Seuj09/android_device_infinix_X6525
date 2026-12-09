@@ -70,13 +70,14 @@ for s in 0 2560 25600 262144; do
 done
 ```
 
-- **If some offsets return `1+0 records in`**: only part of `rootfs.img` is damaged — rescue all healthy blocks with `conv=noerror,sync` (replaces only unreadable 4 KB sectors with zeroes so `e2fsck -fy` can recover the rest):
+- **If some offsets return `1+0 records in`** (e.g., only `skip=0` primary superblock fails while `10 MB`/`100 MB`/`1 GB` succeed): only part of `rootfs.img` is damaged — rescue all healthy blocks with `bs=64k conv=noerror,sync` (~3–5 min; replaces only unreadable blocks with zeroes so ext4 backup superblocks remain intact):
   ```sh
   NAME="new"
-  dd if="/data/local/Droidspaces/Containers/$NAME/rootfs.img" of="/external_sd/droidspaces_backup/$NAME/rootfs.img" bs=4k conv=noerror,sync
+  dd if="/data/local/Droidspaces/Containers/$NAME/rootfs.img" of="/external_sd/droidspaces_backup/$NAME/rootfs.img" bs=64k conv=noerror,sync
   sync
   ls -lh "/external_sd/droidspaces_backup/$NAME/"
   ```
+  *(Expect `read error: I/O error` at the start for block 0 — wait for the prompt to return and confirm `rootfs.img` is the full size, e.g. `8.0G`.)*
 - **If ALL offsets return `I/O error`**: check the `dmesg` output above — it indicates either an F2FS inline-crypto/key mismatch in recovery or severe F2FS/eMMC block damage.
 
 ### Option B — SD Card is `vfat` (FAT32 — 4 GB max file size)
@@ -131,6 +132,9 @@ dd if="$SD/droidspaces_backup/$NAME/rootfs.img" of="/data/local/Droidspaces/Cont
 fallocate -d "/data/local/Droidspaces/Containers/$NAME/rootfs.img" 2>/dev/null || true
 
 # 2. Repair ext4 filesystem corruption inside rootfs.img (fixes "failed to mount .img")
+# If block 0 (primary superblock) had an I/O error during rescue, rebuild it from backup
+# superblock 32768 first (if 32768 fails, try -b 98304 or -b 163840), then run a clean pass:
+e2fsck -b 32768 -fy "/data/local/Droidspaces/Containers/$NAME/rootfs.img"
 e2fsck -fy "/data/local/Droidspaces/Containers/$NAME/rootfs.img"
 
 # 3. Clear stray immutable flags & restore required Android SELinux context
