@@ -278,9 +278,7 @@ ro.lmk.swap_compression_ratio=2
 ro.lmk.swap_compression_ratio_div=1
 ro.lmk.relaxed_available_memory=true
 persist.vendor.powerhint.hint.enable=true
-ro.zram.mark_idle_delay_mins=30
-ro.zram.first_wb_delay_mins=60
-ro.zram.periodic_wb_delay_hours=12
+# Pure RAM lz4kd ZRAM (no eMMC writeback: Linux 5.15 disables CONFIG_ZRAM_WRITEBACK)
 
 # ---- Virtual A/B -----------------------------------------------------------
 ro.virtual_ab.compression.enabled=true

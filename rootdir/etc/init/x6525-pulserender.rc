@@ -1,11 +1,12 @@
 # SPDX-FileCopyrightText: The LineageOS Project
 # SPDX-License-Identifier: Apache-2.0
 #
-# PulseRender & Unisoc HWC Overlay Persistence (Product-partition init hook)
+# PulseRender, Wi-Fi Low-Latency & Display Refresh Persistence (Product-partition init hook)
 #
 # Lives in /product/etc/init/ (Treble-clean system/product context) so clean,
-# unrooted ROM builds can persist SurfaceFlinger 1008 (Disable HW Overlays)
-# across reboots without relying on a KernelSU module.
+# unrooted ROM builds persist SurfaceFlinger 1008 (Disable HW Overlays), Unisoc
+# sc2355 Wi-Fi low-latency mode, and TD4160 60/90Hz refresh rate mode across
+# reboots without relying on a KernelSU module.
 #
 # SurfaceFlinger's mDebugDisableHWC (SurfaceFlinger.h) is volatile in-memory
 # state that resets to false on every reboot; firing SurfaceFlinger 1008 after
@@ -17,3 +18,23 @@ on property:sys.boot_completed=1 && property:persist.sys.pulsecore.disable_hw_ov
 
 on property:sys.boot_completed=1 && property:persist.sys.pulsecore.disable_hw_overlays=0
     exec_background - root system -- /system/bin/service call SurfaceFlinger 1008 i32 0
+
+# Unisoc sc2355 Wi-Fi low-latency mode (stops aggressive 0.6s firmware sleep & 1-3s RX timeouts)
+on property:sys.boot_completed=1 && property:persist.sys.pulsecore.wifi_lowlat=1
+    exec_background - root system -- /system/bin/cmd wifi force-low-latency-mode enabled
+
+on property:sys.boot_completed=1 && property:persist.sys.pulsecore.wifi_lowlat=0
+    exec_background - root system -- /system/bin/cmd wifi force-low-latency-mode disabled
+
+# TD4160 60/90Hz Smooth Display refresh-rate mode persistence
+on property:sys.boot_completed=1 && property:persist.sys.pulsecore.refresh_mode=auto
+    exec_background - root system -- /system/bin/settings put system min_refresh_rate 60.0
+    exec_background - root system -- /system/bin/settings put system peak_refresh_rate 90.0
+
+on property:sys.boot_completed=1 && property:persist.sys.pulsecore.refresh_mode=90
+    exec_background - root system -- /system/bin/settings put system min_refresh_rate 90.0
+    exec_background - root system -- /system/bin/settings put system peak_refresh_rate 90.0
+
+on property:sys.boot_completed=1 && property:persist.sys.pulsecore.refresh_mode=60
+    exec_background - root system -- /system/bin/settings put system min_refresh_rate 60.0
+    exec_background - root system -- /system/bin/settings put system peak_refresh_rate 60.0

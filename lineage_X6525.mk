@@ -34,7 +34,10 @@ USE_ADVANCED_DISPLAY_COLOR := true
 # Disabled here so lunaris.mk (uclamp.min=135) does not collide with X6525 product.prop (uclamp.min=256).
 SURFACE_FLINGER_BOOST := false
 TARGET_OPTIMIZED_DEXOPT := true
-# Enabled: Helix kernel >= 7a2dd7657 builds CONFIG_USB_CONFIGFS_F_UVC=y
+# Enabled: Linux 5.15 kernel (f02e55aff) provides real HW Charge Separation (aw32257/sc76930)
+# at /sys/kernel/pulsecore/bypass_charging, bridged from GameSpace via PulseCoreBridge v2.1.
+BYPASS_CHARGE_SUPPORTED := true
+# Enabled: Helix kernel >= 7a2dd7657 & 5.15 build CONFIG_USB_CONFIGFS_F_UVC=y
 TARGET_BUILD_DEVICE_AS_WEBCAM := true
 
 # Inherit some common Lineage/Lunaris stuff.

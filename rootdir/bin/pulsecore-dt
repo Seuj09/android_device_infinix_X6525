@@ -2,11 +2,12 @@
 # SPDX-FileCopyrightText: The LineageOS Project
 # SPDX-License-Identifier: Apache-2.0
 #
-# PulseCore-DT v1.3.0 — Zero-Daemon, Kernel-Agnostic Device-Side Control Utility
-# for Infinix Smart 8 (X6525 / ums9230 / Mali-G57 MP1 Valhall r40p0 / 4GB / eMMC 5.1).
+# PulseCore-DT v2.0.0 — Zero-Daemon, Kernel-Agnostic Device-Side Control Utility
+# for Infinix Smart 8 (X6525 / ums9230 / Mali-G57 MP1 Valhall / 4GB / eMMC 5.1).
 #
-# Stands strong BOTH on PulseCore kernels (v1.0–v1.3+) AND on stock/vanilla/
-# third-party X6525 kernels (schedutil, simple_ondemand, mq-deadline/kyber/bfq).
+# Stands strong on Linux 5.15 PulseCore kernels (20ms Mali FEAS, HW Bypass
+# Charging, TEO cpuidle, Cgroup v2 freezer), Linux 5.4 PulseCore kernels, AND
+# stock/vanilla/third-party X6525 kernels (schedutil, simple_ondemand, mq-deadline).
 
 set -u
 
@@ -26,7 +27,7 @@ read_node() {
 
 usage() {
     cat << 'EOF'
-PulseCore-DT v1.3.0 (X6525 Standalone Device-Side Engine — Zero Daemon)
+PulseCore-DT v2.0.0 (X6525 Standalone Device-Side Engine — Zero Daemon)
 
 Usage:
   pulsecore-dt status
@@ -111,6 +112,15 @@ Usage:
         balanced  Restore default Wi-Fi power-saving sleep cycles.
         status    Show current Wi-Fi latency & power-save state.
 
+  pulsecore-dt bypass <on|off|status>
+      Control 5.15 Hardware Bypass Charging (/sys/kernel/pulsecore/bypass_charging)
+      with automatic fallback/sync to /sys/kernel/pulsecore/thermflow/bypass.
+
+  pulsecore-dt boot-tune
+      Apply ROM-native one-shot boot tunings (GPU/DISPC IRQ isolation, reclaim &
+      F2FS thread pinning, RT touch spi3, dynamic dm-* readahead, quiet F2FS,
+      and kernel-aware Mali-G57 20ms FEAS [5.15+] vs 50ms [5.4] polling).
+
   pulsecore-dt verify
       Run automated PASS/WARN/FAIL self-test of all boot-safety, touch-lag,
       MGLRU=0, audio cushion, ANGLE prop length, and VM/IO invariants.
@@ -169,6 +179,7 @@ cmd_status() {
     gpu_js=$(read_node /sys/class/devfreq/23100000.gpu/device/js_scheduling_period)
     gpu_dvfs=$(read_node /sys/class/devfreq/23100000.gpu/device/dvfs_period)
     echo "GPU Mali-G57 : gov=$gpu_gov cur=$gpu_cur min=$gpu_min poll=${gpu_poll}ms dvfs=${gpu_dvfs}ms js=${gpu_js}ms"
+    echo "CPUIdle / CG2: idle_gov=$(read_node /sys/devices/system/cpu/cpuidle/current_governor) cgroup2_freeze=$( [ -e /sys/fs/cgroup/cgroup.procs ] && echo active || echo off ) hw_bypass=$(read_node /sys/kernel/pulsecore/bypass_charging)"
     ddr_cur=$(read_node /sys/class/devfreq/scene-frequency/sprd-governor/ddrinfo_cur_freq)
     disp_pfps=$(read_node /sys/class/display/panel0/panel_fps)
     disp_afps=$(read_node /sys/class/display/dispc0/actual_fps)
@@ -832,15 +843,117 @@ cmd_verify() {
     [ "$(getprop persist.sys.pulsecore.wifi_lowlat)" = "1" ] && chk PASS "Wi-Fi sc2355 low-latency mode enabled (anti-buffering)" || chk WARN "Wi-Fi sc2355 in power-save mode (run 'pulsecore-dt wifi lowlat' if video buffers)"
     g_js=$(read_node /sys/class/devfreq/23100000.gpu/device/js_scheduling_period)
     g_dvfs=$(read_node /sys/class/devfreq/23100000.gpu/device/dvfs_period)
-    [ "$g_js" = "33" ] && [ "$g_dvfs" = "50" ] && chk PASS "Mali-G57 kbase timing optimal (js_scheduling_period=33ms dvfs_period=50ms)" || chk WARN "Mali-G57 kbase timing js=${g_js}ms dvfs=${g_dvfs}ms (recommend 33/50)"
+    g_poll=$(read_node /sys/class/devfreq/23100000.gpu/polling_interval)
+    case "$(uname -r)" in
+        5.4.*)
+            [ "$g_js" = "33" ] && [ "$g_dvfs" = "50" ] && chk PASS "Mali-G57 5.4 timing optimal (js=33ms dvfs=50ms poll=${g_poll}ms)" || chk WARN "Mali-G57 5.4 timing js=${g_js}ms dvfs=${g_dvfs}ms poll=${g_poll}ms (recommend 33/50)"
+            ;;
+        *)
+            [ "$g_js" = "33" ] && [ "$g_poll" = "20" ] && chk PASS "Mali-G57 5.15+ 20ms FEAS timing optimal (js=33ms poll=${g_poll}ms dvfs=${g_dvfs}ms)" || chk WARN "Mali-G57 5.15+ timing js=${g_js}ms poll=${g_poll}ms dvfs=${g_dvfs}ms (recommend 33/20)"
+            idle_gov=$(read_node /sys/devices/system/cpu/cpuidle/current_governor)
+            [ "$idle_gov" = "teo" ] && chk PASS "CPUIdle governor=teo (low wake-latency + idle power savings)" || chk WARN "CPUIdle governor=$idle_gov (recommend teo on 5.15+)"
+            [ -e /sys/fs/cgroup/cgroup.procs ] && chk PASS "Cgroup v2 active (/sys/fs/cgroup freezer ready)" || chk WARN "Cgroup v2 not mounted at /sys/fs/cgroup"
+            [ -e /sys/kernel/pulsecore/bypass_charging ] && chk PASS "5.15 Hardware Bypass Charging node ready (/sys/kernel/pulsecore/bypass_charging)" || chk WARN "Hardware Bypass Charging sysfs not present"
+            ;;
+    esac
     if [ -r /sys/kernel/pulsecore/telemetry ] && grep -q "^pgpu_ddr_tier=" /sys/kernel/pulsecore/telemetry 2>/dev/null; then
         chk PASS "PulseSync-X kernel active (VBlank FrameRateSense + BusPulse LPDDR4X-3200)"
     else
-        chk WARN "PulseSync-X not in running kernel (flash latest tweaks Image to enable VBlank+BusPulse)"
+        chk WARN "PulseSync-X not in running kernel (flash latest kernel Image to enable VBlank+BusPulse)"
     fi
 
     echo "Summary: PASS=$pass WARN=$warn FAIL=$fail"
     [ "$fail" -eq 0 ]
+}
+
+cmd_bypass() {
+    HW_NODE=/sys/kernel/pulsecore/bypass_charging
+    TF_NODE=/sys/kernel/pulsecore/thermflow/bypass
+    case "${1:-status}" in
+        on|1)
+            w "$HW_NODE" 1
+            w "$TF_NODE" 1
+            echo "Bypass Charging: ON (hw=$(read_node "$HW_NODE") thermflow=$(read_node "$TF_NODE"))"
+            ;;
+        off|0)
+            w "$HW_NODE" 0
+            w "$TF_NODE" 0
+            echo "Bypass Charging: OFF (hw=$(read_node "$HW_NODE") thermflow=$(read_node "$TF_NODE"))"
+            ;;
+        status)
+            echo "Bypass Charging: hw=$(read_node "$HW_NODE") thermflow=$(read_node "$TF_NODE") rom_supported=$(getprop persist.sys.battery_bypass_supported)"
+            ;;
+        *)
+            echo "Usage: pulsecore-dt bypass <on|off|status>"
+            exit 1
+            ;;
+    esac
+}
+
+cmd_boot_tune() {
+    # 1. Kernel-aware Mali-G57 polling:
+    #    - Linux 5.4 (prebuilt r40p0): 50ms prevents 40Hz DVFS thrashing.
+    #    - Linux 5.15+ (source-built kbase): 20ms unleashes full proportional Mali FEAS.
+    case "$(uname -r)" in
+        5.4.*)
+            w /sys/class/devfreq/23100000.gpu/polling_interval 50
+            w /sys/class/devfreq/23100000.gpu/device/dvfs_period 50
+            ;;
+        *)
+            w /sys/class/devfreq/23100000.gpu/polling_interval 20
+            w /sys/class/devfreq/23100000.gpu/device/dvfs_period 20
+            ;;
+    esac
+    w /sys/class/devfreq/23100000.gpu/device/js_scheduling_period 33
+
+    # 2. Isolate Mali-G57 GPU IRQ -> CPU4 (0x10) and DISPC VSync IRQ -> CPU5 (0x20),
+    #    clearing GPU & 90Hz VBlank IRQs off CPU0 (touch/eMMC/background cpuset 0-3).
+    gpu_irq=$(awk '/23100000\.gpu/{gsub(":","",$1); print $1; exit}' /proc/interrupts 2>/dev/null)
+    [ -n "$gpu_irq" ] && w "/proc/irq/$gpu_irq/smp_affinity" 10
+    dpu_irq=$(awk '/DISPC/{gsub(":","",$1); print $1; exit}' /proc/interrupts 2>/dev/null)
+    [ -n "$dpu_irq" ] && w "/proc/irq/$dpu_irq/smp_affinity" 20
+
+    # 3. Pin reclaim/F2FS threads to little cores 0-3 (0f), elevate touch SPI3 to
+    #    SCHED_FIFO 50 on CPU4-5 (30), and rescue audioserver/media.swcodec from bg cpuset.
+    for pid in /proc/[0-9]*; do
+        [ -r "$pid/comm" ] || continue
+        comm=$(cat "$pid/comm" 2>/dev/null)
+        pnum=${pid#/proc/}
+        case "$comm" in
+            kswapd0|kcompactd0|oom_reaper|f2fs_gc-*|f2fs_flush-*)
+                taskset -p 0f "$pnum" >/dev/null 2>&1 || true
+                ;;
+            spi3)
+                chrt -f -p 50 "$pnum" >/dev/null 2>&1 || true
+                taskset -p 30 "$pnum" >/dev/null 2>&1 || true
+                ;;
+            audioserver|media.swcodec)
+                cs=$(cat "$pid/cpuset" 2>/dev/null)
+                case "$cs" in
+                    *background*|*restricted*)
+                        echo "$pnum" > /dev/cpuset/foreground/tasks 2>/dev/null || true
+                        ;;
+                esac
+                ;;
+        esac
+    done
+
+    # 4. Dynamic dm-* readahead (128KB across all mapped dynamic/APEX partitions)
+    for dm in /sys/block/dm-*; do
+        w "$dm/queue/read_ahead_kb" 128
+    done
+
+    # 5. Quiet F2FS sysfs tuning (zero iostat overhead, clean discard & checkpoint cadence)
+    for f2fs in /sys/fs/f2fs/*; do
+        [ -d "$f2fs" ] && [ "$(basename "$f2fs")" != "features" ] || continue
+        w "$f2fs/iostat_enable" 0
+        w "$f2fs/discard_granularity" 16
+        w "$f2fs/cp_interval" 200
+        w "$f2fs/gc_urgent" 0
+    done
+
+    # 6. Prefer TEO CPUIdle governor on Linux 5.15+ (no-op if unavailable)
+    w /sys/devices/system/cpu/cpuidle/current_governor teo
 }
 
 case "${1:-}" in
@@ -891,6 +1004,13 @@ case "${1:-}" in
         ;;
     audio-check)
         cmd_audio_check
+        ;;
+    bypass)
+        shift
+        cmd_bypass "${1:-status}"
+        ;;
+    boot-tune)
+        cmd_boot_tune
         ;;
     verify)
         cmd_verify
