@@ -1,0 +1,9 @@
+leds-sc27xx-bltc.ko
+ledtrig-pattern.ko
+sc27xx_tsensor_thermal.ko
+sprd_cpu_cooling.ko
+sprd_map.ko
+sprd_thermal.ko
+sprd_thermal_ctl.ko
+thermal-generic-adc.ko
+trusty-tui.ko

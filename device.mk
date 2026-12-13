@@ -120,13 +120,8 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/prebuilts/avb/q-gsi.avbpubkey:$(TARGET_COPY_OUT_RECOVERY)/root/first_stage_ramdisk/avb/q-gsi.avbpubkey \
     $(LOCAL_PATH)/prebuilts/avb/r-gsi.avbpubkey:$(TARGET_COPY_OUT_RECOVERY)/root/first_stage_ramdisk/avb/r-gsi.avbpubkey \
     $(LOCAL_PATH)/prebuilts/avb/s-gsi.avbpubkey:$(TARGET_COPY_OUT_RECOVERY)/root/first_stage_ramdisk/avb/s-gsi.avbpubkey \
-    $(LOCAL_PATH)/prebuilts/recovery_modules/adaptive-ts.ko:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/lib/modules/adaptive-ts.ko \
-    $(LOCAL_PATH)/prebuilts/recovery_modules/focaltech_ft8722.ko:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/lib/modules/focaltech_ft8722.ko \
-    $(LOCAL_PATH)/prebuilts/recovery_modules/omnivision_td4160.ko:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/lib/modules/omnivision_td4160.ko \
-    $(LOCAL_PATH)/prebuilts/recovery_modules/focaltech_ft8756_spi_ts.ko:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/lib/modules/focaltech_ft8756_spi_ts.ko \
-    $(LOCAL_PATH)/prebuilts/recovery_modules/nvt_nt36xxx_spi_ts.ko:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/lib/modules/nvt_nt36xxx_spi_ts.ko \
+    $(LOCAL_PATH)/prebuilts/recovery_modules/omnivision_tcm-modules.ko:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/lib/modules/omnivision_tcm-modules.ko \
     $(LOCAL_PATH)/prebuilts/recovery_modules/gpio.ko:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/lib/modules/gpio.ko \
-    $(LOCAL_PATH)/prebuilts/recovery_modules/tran_gesture.ko:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/lib/modules/tran_gesture.ko \
     $(LOCAL_PATH)/prebuilts/firmware/hdl_firmware_00.img:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/lib/firmware/hdl_firmware_00.img \
     $(LOCAL_PATH)/prebuilts/firmware/hdl_firmware_01.img:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/lib/firmware/hdl_firmware_01.img \
     $(LOCAL_PATH)/prebuilts/firmware/focaltech_ts_fw.bin:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/lib/firmware/focaltech_ts_fw.bin \
@@ -143,6 +138,10 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/prebuilts/firmware/hdl_firmware_01.img:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/firmware/hdl_firmware_01.img \
     $(LOCAL_PATH)/prebuilts/firmware/focaltech_ts_fw.bin:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/firmware/focaltech_ts_fw.bin \
     $(LOCAL_PATH)/prebuilts/firmware/novatek_ts_fw.bin:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/firmware/novatek_ts_fw.bin
+
+# Linux 5.15.178 GKI vendor_dlkm modules & CI-verified depmod/insmod metadata
+PRODUCT_COPY_FILES += \
+    $(foreach f,$(wildcard $(LOCAL_PATH)/prebuilts/vendor_dlkm/*),$(f):$(TARGET_COPY_OUT_VENDOR_DLKM)/lib/modules/$(notdir $(f)))
 
 # GSI AVB keys in vendor_ramdisk (/avb)
 PRODUCT_PACKAGES += \

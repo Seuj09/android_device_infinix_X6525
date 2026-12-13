@@ -15,12 +15,8 @@ load_if_missing()
 load_panel()
 {
     load_if_missing gpio /vendor/lib/modules/gpio.ko
-    load_if_missing adaptive_ts /vendor/lib/modules/adaptive-ts.ko
-    load_if_missing focaltech_ft8722 /vendor/lib/modules/focaltech_ft8722.ko
-    load_if_missing omnivision_td4160 /vendor/lib/modules/omnivision_td4160.ko
-    load_if_missing focaltech_ft8756_spi_ts /vendor/lib/modules/focaltech_ft8756_spi_ts.ko
-    load_if_missing nvt_nt36xxx_spi_ts /vendor/lib/modules/nvt_nt36xxx_spi_ts.ko
-    load_if_missing tran_gesture /vendor/lib/modules/tran_gesture.ko
+    load_if_missing omnivision_tcm_modules /lib/modules/omnivision_tcm-modules.ko
+    load_if_missing omnivision_tcm_modules /vendor/lib/modules/omnivision_tcm-modules.ko
 }
 
 has_touch_input()

@@ -1,0 +1,10 @@
+cfg80211.ko
+leds-sc27xx-bltc.ko
+sc27xx_tsensor_thermal.ko
+sprd_audio_usb_offload.ko
+sprd_thermal.ko
+unisoc_wcn_bsp.ko
+sprd_fm.ko
+sprd_wlan_combo.ko
+sprdbt_tty.ko
+unisoc_gnss_common_ctl_all.ko
