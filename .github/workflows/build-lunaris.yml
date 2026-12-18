@@ -209,6 +209,13 @@ jobs:
 
           rm -rf "$BLOB_WORK"
 
+          # Restore the 9 x6525.*.rc init files installed by vendor Android.bp without filename_from_src
+          for f in "$PROP_OUT"/vendor/etc/init/x6525.*.rc; do
+            [ -f "$f" ] || continue
+            base="${f##*/x6525.}"
+            [ -e "$PROP_OUT/vendor/etc/init/$base" ] || cp -f "$f" "$PROP_OUT/vendor/etc/init/$base"
+          done
+
           # Reconstruct the 10 DEVICE_MANIFEST_FILE fragments referenced by BoardConfig.mk.
           # When V2 was built, assemble_vintf merged those fragments into /vendor/etc/vintf/manifest.xml
           # instead of installing them separately under /vendor/etc/vintf/manifest/.
