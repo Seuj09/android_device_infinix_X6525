@@ -224,16 +224,17 @@ jobs:
           # Restore android.hardware.wifi.supplicant-service.rc referenced by vendor Android.bp wpa_supplicant init_rc
           SUPP_RC="$PROP_OUT/vendor/etc/init/android.hardware.wifi.supplicant-service.rc"
           if [ ! -e "$SUPP_RC" ]; then
-            for cand in \
-              "$PROP_OUT/vendor/etc/init/android.hardware.wifi.supplicant.rc" \
-              "$ROM_DIR/external/wpa_supplicant_8/wpa_supplicant/android.hardware.wifi.supplicant-service.rc" \
-              "$ROM_DIR/external/wpa_supplicant_8/wpa_supplicant/android.hardware.wifi.supplicant.rc"; do
-              if [ -f "$cand" ]; then
+            cand=$(find "$ROM_DIR/external/wpa_supplicant_8" -name 'android.hardware.wifi.supplicant-service.rc' -type f 2>/dev/null | head -n 1)
+            if [ -n "$cand" ]; then
+              cp -f "$cand" "$SUPP_RC"
+              echo "Restored supplicant init_rc from $cand"
+            else
+              cand=$(find "$PROP_OUT/vendor/etc/init" -name '*supplicant*.rc' ! -name 'tsupplicant.rc' -type f 2>/dev/null | head -n 1)
+              if [ -n "$cand" ]; then
                 cp -f "$cand" "$SUPP_RC"
                 echo "Restored supplicant init_rc from $cand"
-                break
               fi
-            done
+            fi
           fi
 
           # Reconstruct the 10 DEVICE_MANIFEST_FILE fragments referenced by BoardConfig.mk.
