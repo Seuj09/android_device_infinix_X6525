@@ -221,6 +221,21 @@ jobs:
             cp -f "$PROP_OUT/vendor/bin/prebuilt_rkp_factory_extraction_tool" "$PROP_OUT/vendor/bin/rkp_factory_extraction_tool"
           fi
 
+          # Restore android.hardware.wifi.supplicant-service.rc referenced by vendor Android.bp wpa_supplicant init_rc
+          SUPP_RC="$PROP_OUT/vendor/etc/init/android.hardware.wifi.supplicant-service.rc"
+          if [ ! -e "$SUPP_RC" ]; then
+            for cand in \
+              "$PROP_OUT/vendor/etc/init/android.hardware.wifi.supplicant.rc" \
+              "$ROM_DIR/external/wpa_supplicant_8/wpa_supplicant/android.hardware.wifi.supplicant-service.rc" \
+              "$ROM_DIR/external/wpa_supplicant_8/wpa_supplicant/android.hardware.wifi.supplicant.rc"; do
+              if [ -f "$cand" ]; then
+                cp -f "$cand" "$SUPP_RC"
+                echo "Restored supplicant init_rc from $cand"
+                break
+              fi
+            done
+          fi
+
           # Reconstruct the 10 DEVICE_MANIFEST_FILE fragments referenced by BoardConfig.mk.
           # When V2 was built, assemble_vintf merged those fragments into /vendor/etc/vintf/manifest.xml
           # instead of installing them separately under /vendor/etc/vintf/manifest/.
