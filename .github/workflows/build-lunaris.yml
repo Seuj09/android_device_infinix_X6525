@@ -61,34 +61,30 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          echo "=== Hardware ==="
+          echo "=== Hardware (before cleanup) ==="
           nproc
           free -h
           df -h
 
-          # Pick the largest writable mount for the ~250GB AOSP workspace
-          BEST_BASE="$HOME/android"
-          for cand in /cache/android /mnt/android /workspace/android /tmp/android; do
-            parent="$(dirname "$cand")"
-            if [ -d "$parent" ] && [ -w "$parent" ]; then
-              avail_kb=$(df -Pk "$parent" | awk 'NR==2{print $4}')
-              cur_kb=$(df -Pk "$(dirname "$BEST_BASE")" | awk 'NR==2{print $4}')
-              if [ "$avail_kb" -gt "$cur_kb" ]; then
-                BEST_BASE="$cand"
-              fi
-            fi
-          done
+          # Reclaim ~30-40GB of preinstalled unused SDKs on / so out/ has ample headroom
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache /usr/local/share/boost /usr/local/share/chromium 2>/dev/null || true
 
-          ROM_DIR="$BEST_BASE/lunaris-16.2"
-          CCACHE_DIR="$BEST_BASE/ccache"
-          WORK_TMP="$BEST_BASE/work-tmp"
+          # Split storage cleanly: ROM source + out/ on / (~250GB+ free), ccache + work-tmp on /cache (97GB persistent)
+          ROM_DIR="$HOME/android/lunaris-16.2"
+          if [ -d /cache ] && [ -w /cache ]; then
+            CCACHE_DIR="/cache/ccache"
+            WORK_TMP="/cache/work-tmp"
+          else
+            CCACHE_DIR="$HOME/android/ccache"
+            WORK_TMP="$HOME/android/work-tmp"
+          fi
           mkdir -p "$ROM_DIR" "$CCACHE_DIR" "$WORK_TMP"
 
           echo "ROM_DIR=$ROM_DIR" >> "$GITHUB_ENV"
           echo "CCACHE_DIR=$CCACHE_DIR" >> "$GITHUB_ENV"
           echo "WORK_TMP=$WORK_TMP" >> "$GITHUB_ENV"
-          echo "Selected workspace: $ROM_DIR"
-          df -h "$ROM_DIR"
+          echo "=== Disk after cleanup ==="
+          df -h / "$CCACHE_DIR"
 
       - name: Install build dependencies & tools
         shell: bash
@@ -133,7 +129,7 @@ jobs:
           git config --global color.ui false
           git lfs install --skip-repo
 
-          ccache -M 50G
+          ccache -M 30G
           ccache -o compression=true
 
       - name: Sync LunarisOS 3.14 source tree
@@ -479,6 +475,13 @@ jobs:
             echo "$DLKM_DIFF" >&2
             exit 1
           fi
+          # Reclaim ~45-55GB on / by removing .repo objects AFTER patches are applied
+          # (remove only repo-managed .git dirs whose objects symlink points into .repo)
+          find "$ROM_DIR" -maxdepth 6 -name '.git' -type d -exec sh -c '[ -L "$1/objects" ] && rm -rf "$1"' _ {} \; 2>/dev/null || true
+          rm -rf "$ROM_DIR/.repo"
+          echo "=== Disk free before mka bacon ==="
+          df -h / "$CCACHE_DIR"
+
           echo "Pre-build sanity gate PASSED."
 
       - name: Build LunarisOS 3.14 (mka bacon)
@@ -506,7 +509,12 @@ jobs:
             mka installclean || true
           fi
 
-          if ! mka bacon; then
+          # Reserve 4 cores for kernel I/O & GitHub Runner heartbeat on 32-core box
+          NPROC=$(nproc)
+          BUILD_JOBS=$((NPROC > 8 ? NPROC - 4 : NPROC))
+          echo "Starting mka -j${BUILD_JOBS} bacon..."
+
+          if ! mka -j"${BUILD_JOBS}" bacon; then
             echo "=== Build failed — last 120 lines of out/error.log ==="
             tail -n 120 out/error.log 2>/dev/null || true
             exit 1
