@@ -475,10 +475,18 @@ jobs:
             echo "$DLKM_DIFF" >&2
             exit 1
           fi
-          # Reclaim ~45-55GB on / by removing .repo objects AFTER patches are applied
-          # (remove only repo-managed .git dirs whose objects symlink points into .repo)
+          # Snapshot pinned manifest BEFORE deleting .repo so LunarisOS's build-manifest.xml rule
+          # (`python3 .repo/repo/repo manifest -o - -r`) succeeds while still reclaiming ~50GB on /
+          (cd "$ROM_DIR" && REPO_TRACE=0 python3 .repo/repo/repo manifest -o "$WORK_TMP/cached-manifest.xml" -r)
           find "$ROM_DIR" -maxdepth 6 -name '.git' -type d -exec sh -c '[ -L "$1/objects" ] && rm -rf "$1"' _ {} \; 2>/dev/null || true
           rm -rf "$ROM_DIR/.repo"
+          mkdir -p "$ROM_DIR/.repo/repo"
+          cat << STUBEOF > "$ROM_DIR/.repo/repo/repo"
+          #!/usr/bin/env python3
+          import sys
+          sys.stdout.write(open("${WORK_TMP}/cached-manifest.xml", "r", encoding="utf-8").read())
+          STUBEOF
+          chmod +x "$ROM_DIR/.repo/repo/repo"
           echo "=== Disk free before mka bacon ==="
           df -h / "$CCACHE_DIR"
 
