@@ -99,10 +99,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential ccache cpio curl erofs-utils flex \
             g++-multilib gcc-multilib git git-lfs gnupg gperf imagemagick \
-            lib32ncurses-dev lib32readline-dev lib32z1-dev libelf-dev \
+            kmod lib32ncurses-dev lib32readline-dev lib32z1-dev libelf-dev \
             liblz4-tool lz4 libncurses6 libsdl1.2-dev libssl-dev libxml2 \
-            libxml2-utils lzop pngcrush python-is-python3 python3 rsync \
-            schedtool squashfs-tools unzip xsltproc zip zlib1g-dev jq
+            libxml2-utils lzop patch pngcrush python-is-python3 python3 rsync \
+            schedtool squashfs-tools unzip xsltproc xxd zip zlib1g-dev jq
 
           if ! command -v gh >/dev/null 2>&1; then
             curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
@@ -304,7 +304,14 @@ jobs:
           # Verify vermagic alignment across vendor_boot & vendor_dlkm
           echo "vendor_boot module count: $(ls -1 "$PB/modules"/*.ko | wc -l)"
           echo "vendor_dlkm module count: $(ls -1 "$PB/vendor_dlkm"/*.ko | wc -l)"
-          modinfo -F vermagic "$PB/modules"/sprd-drm.ko "$PB/vendor_dlkm"/mali_kbase.ko "$PB/recovery_modules"/omnivision_tcm-modules.ko | sort -u
+          export PATH="$PATH:/usr/sbin:/sbin"
+          if command -v modinfo >/dev/null 2>&1; then
+            modinfo -F vermagic "$PB/modules"/sprd-drm.ko "$PB/vendor_dlkm"/mali_kbase.ko "$PB/recovery_modules"/omnivision_tcm-modules.ko | sort -u
+          else
+            for f in "$PB/modules"/sprd-drm.ko "$PB/vendor_dlkm"/mali_kbase.ko "$PB/recovery_modules"/omnivision_tcm-modules.ko; do
+              strings "$f" | grep -m1 '^vermagic='
+            done | sort -u
+          fi
 
           rm -rf "$PB_WORK"
 
@@ -372,11 +379,13 @@ jobs:
           export BUILD_USERNAME="Seuj09"
           export BUILD_HOSTNAME="lunaris-ci"
 
+          # AOSP/Lineage envsetup.sh expects set +e; check breakfast/mka return codes explicitly
+          set +e
           source build/envsetup.sh
-          breakfast X6525 "${{ inputs.build_type }}"
+          breakfast X6525 "${{ inputs.build_type }}" || exit 1
 
           if [ "${{ inputs.clean_build }}" = "true" ]; then
-            mka clean
+            mka clean || exit 1
           else
             mka installclean || true
           fi
