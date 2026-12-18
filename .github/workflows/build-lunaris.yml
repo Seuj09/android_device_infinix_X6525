@@ -216,6 +216,11 @@ jobs:
             [ -e "$PROP_OUT/vendor/etc/init/$base" ] || cp -f "$f" "$PROP_OUT/vendor/etc/init/$base"
           done
 
+          # Restore rkp_factory_extraction_tool (installed by vendor Android.bp as prebuilt_rkp_factory_extraction_tool)
+          if [ -f "$PROP_OUT/vendor/bin/prebuilt_rkp_factory_extraction_tool" ] && [ ! -e "$PROP_OUT/vendor/bin/rkp_factory_extraction_tool" ]; then
+            cp -f "$PROP_OUT/vendor/bin/prebuilt_rkp_factory_extraction_tool" "$PROP_OUT/vendor/bin/rkp_factory_extraction_tool"
+          fi
+
           # Reconstruct the 10 DEVICE_MANIFEST_FILE fragments referenced by BoardConfig.mk.
           # When V2 was built, assemble_vintf merged those fragments into /vendor/etc/vintf/manifest.xml
           # instead of installing them separately under /vendor/etc/vintf/manifest/.
@@ -438,8 +443,8 @@ jobs:
               p = os.path.join(root, m)
               if not os.path.lexists(p):
                   missing.append(m)
-          # vendor Android.bp srcs
-          for m in re.findall(r'src:\s*"(proprietary/[^"]+)"', open(vbp).read()):
+          # vendor Android.bp src, srcs & init_rc paths
+          for m in re.findall(r'"(proprietary/[^"]+)"', open(vbp).read()):
               p = os.path.join(root, "vendor/infinix/X6525", m)
               if not os.path.lexists(p):
                   missing.append("vendor/infinix/X6525/" + m)
