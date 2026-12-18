@@ -208,6 +208,68 @@ jobs:
           done
 
           rm -rf "$BLOB_WORK"
+
+          # Reconstruct the 10 DEVICE_MANIFEST_FILE fragments referenced by BoardConfig.mk.
+          # When V2 was built, assemble_vintf merged those fragments into /vendor/etc/vintf/manifest.xml
+          # instead of installing them separately under /vendor/etc/vintf/manifest/.
+          python3 - "$ROM_DIR/device/infinix/X6525/manifest.xml" \
+                    "$PROP_OUT/vendor/etc/vintf/manifest.xml" \
+                    "$PROP_OUT/vendor/etc/vintf/manifest" << 'PYEOF'
+          import os, sys
+          import xml.etree.ElementTree as ET
+
+          dt_manifest_path, v2_manifest_path, frag_dir = sys.argv[1:4]
+          os.makedirs(frag_dir, exist_ok=True)
+
+          def hal_key(hal):
+              name = (hal.findtext("name") or "").strip()
+              fmt = hal.attrib.get("format", "")
+              return (fmt, name)
+
+          dt_tree = ET.parse(dt_manifest_path)
+          dt_keys = {hal_key(h) for h in dt_tree.getroot().findall("hal")}
+
+          v2_tree = ET.parse(v2_manifest_path)
+          extra_hals = [h for h in v2_tree.getroot().findall("hal") if hal_key(h) not in dt_keys]
+
+          mapping = [
+              ("android.hardware.biometrics.fingerprint@2.1-service.xml", "android.hardware.biometrics.fingerprint"),
+              ("android.hardware.drm-service.clearkey.xml", "android.hardware.drm"),
+              ("android.hardware.gatekeeper@1.0-service.trusty.xml", "android.hardware.gatekeeper"),
+              ("android.hardware.health-service.example.xml", "android.hardware.health"),
+              ("android.hardware.sensors-multihal.xml", "android.hardware.sensors"),
+              ("android.hardware.usb-service.example.xml", "android.hardware.usb"),
+              ("android.hardware.wifi.hostapd.xml", "android.hardware.wifi.hostapd"),
+              ("bluetooth_audio.xml", "android.hardware.bluetooth.audio"),
+              ("face-default.xml", "android.hardware.biometrics.face"),
+              ("power.stats-default.xml", "android.hardware.power.stats"),
+          ]
+
+          buckets = {fname: [] for fname, _ in mapping}
+          for hal in extra_hals:
+              hname = (hal.findtext("name") or "").strip()
+              matched = False
+              for fname, prefix in mapping:
+                  if hname == prefix or hname.startswith(prefix + "."):
+                      buckets[fname].append(hal)
+                      matched = True
+                      break
+              if not matched:
+                  print(f"Note: keeping extra HAL {hname} in power.stats-default.xml")
+                  buckets["power.stats-default.xml"].append(hal)
+
+          for fname, _ in mapping:
+              out_path = os.path.join(frag_dir, fname)
+              if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+                  continue
+              root = ET.Element("manifest", {"version": "1.0", "type": "device"})
+              for hal in buckets[fname]:
+                  root.append(hal)
+              ET.indent(root, space="    ")
+              ET.ElementTree(root).write(out_path, encoding="utf-8", xml_declaration=False)
+              print(f"Reconstructed VINTF fragment: {fname} ({len(buckets[fname])} HALs)")
+          PYEOF
+
           echo "Vendor blob files: $(find "$PROP_OUT/vendor" -type f | wc -l)"
           echo "ODM blob files   : $(find "$PROP_OUT/odm" -type f | wc -l)"
 
@@ -354,7 +416,33 @@ jobs:
           for fw in hdl_firmware_00.img hdl_firmware_01.img focaltech_ts_fw.bin novatek_ts_fw.bin; do
             test -s "$DT/prebuilts/firmware/$fw"
           done
-          test -s "$VT/proprietary/vendor/etc/vintf/manifest/face-default.xml"
+          # Verify every proprietary/* file referenced by BoardConfig.mk, X6525-vendor.mk & Android.bp exists
+          python3 - "$DT/BoardConfig.mk" "$VT/X6525-vendor.mk" "$VT/Android.bp" "$ROM_DIR" << 'PYEOF'
+          import os, re, sys
+          bc, vmk, vbp, root = sys.argv[1:5]
+          missing = []
+          # BoardConfig.mk DEVICE_MANIFEST_FILE paths
+          for m in re.findall(r'vendor/infinix/X6525/proprietary/[^\s\\]+', open(bc).read()):
+              p = os.path.join(root, m)
+              if not os.path.lexists(p):
+                  missing.append(m)
+          # X6525-vendor.mk PRODUCT_COPY_FILES sources
+          for m in re.findall(r'(vendor/infinix/X6525/proprietary/[^:\s\\]+):', open(vmk).read()):
+              p = os.path.join(root, m)
+              if not os.path.lexists(p):
+                  missing.append(m)
+          # vendor Android.bp srcs
+          for m in re.findall(r'src:\s*"(proprietary/[^"]+)"', open(vbp).read()):
+              p = os.path.join(root, "vendor/infinix/X6525", m)
+              if not os.path.lexists(p):
+                  missing.append("vendor/infinix/X6525/" + m)
+          if missing:
+              print(f"ERROR: {len(missing)} missing proprietary files (first 30):", file=sys.stderr)
+              for x in missing[:30]:
+                  print("  MISSING:", x, file=sys.stderr)
+              sys.exit(1)
+          print("All BoardConfig.mk / X6525-vendor.mk / Android.bp proprietary references verified present.")
+          PYEOF
 
           # Verify vendor_dlkm 1:1 parity
           DLKM_DIFF=$(comm -3 <(sort "$DT/prebuilts/vendor_dlkm/modules.load") <(ls "$DT/prebuilts/vendor_dlkm"/*.ko | xargs -n1 basename | sort))
