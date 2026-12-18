@@ -1,0 +1,454 @@
+name: Build LunarisOS 3.14 (X6525)
+
+on:
+  workflow_dispatch:
+    inputs:
+      with_gms:
+        description: "Include GMS (true = GMS, false = Vanilla)"
+        type: choice
+        default: "true"
+        options:
+          - "true"
+          - "false"
+      build_type:
+        description: "Android build variant"
+        type: choice
+        default: "userdebug"
+        options:
+          - "userdebug"
+          - "user"
+      kernel_source:
+        description: "5.15.178 kernel/module prebuilts source"
+        type: choice
+        default: "release-v2"
+        options:
+          - "release-v2"
+          - "kernel-ci-latest"
+      upload_release:
+        description: "Upload build outputs as a draft GitHub Release"
+        type: boolean
+        default: true
+      clean_build:
+        description: "Wipe out/ before building (default: installclean)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: lunaris-x6525-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  LUNARIS_MANIFEST_URL: https://github.com/Lunaris-AOSP/android
+  LUNARIS_MANIFEST_BRANCH: "16.2"
+  DEVICE_REPO: Seuj09/android_device_infinix_X6525
+  VENDOR_REPO: Seuj09/android_vendor_infinix_X6525
+  KERNEL_REPO: Seuj09/android_kernel_ums9230_5.15
+  V2_RELEASE_TAG: V2
+
+jobs:
+  build:
+    name: LunarisOS 3.14 X6525 (${{ inputs.build_type }}, GMS=${{ inputs.with_gms }})
+    runs-on: namespace-profile-builder
+    timeout-minutes: 360
+
+    steps:
+      - name: Check runner resources & configure workspace
+        id: env
+        shell: bash
+        run: |
+          set -euxo pipefail
+          echo "=== Hardware ==="
+          nproc
+          free -h
+          df -h
+
+          # Pick the largest writable mount for the ~250GB AOSP workspace
+          BEST_BASE="$HOME/android"
+          for cand in /cache/android /mnt/android /workspace/android /tmp/android; do
+            parent="$(dirname "$cand")"
+            if [ -d "$parent" ] && [ -w "$parent" ]; then
+              avail_kb=$(df -Pk "$parent" | awk 'NR==2{print $4}')
+              cur_kb=$(df -Pk "$(dirname "$BEST_BASE")" | awk 'NR==2{print $4}')
+              if [ "$avail_kb" -gt "$cur_kb" ]; then
+                BEST_BASE="$cand"
+              fi
+            fi
+          done
+
+          ROM_DIR="$BEST_BASE/lunaris-16.2"
+          CCACHE_DIR="$BEST_BASE/ccache"
+          WORK_TMP="$BEST_BASE/work-tmp"
+          mkdir -p "$ROM_DIR" "$CCACHE_DIR" "$WORK_TMP"
+
+          echo "ROM_DIR=$ROM_DIR" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=$CCACHE_DIR" >> "$GITHUB_ENV"
+          echo "WORK_TMP=$WORK_TMP" >> "$GITHUB_ENV"
+          echo "Selected workspace: $ROM_DIR"
+          df -h "$ROM_DIR"
+
+      - name: Install build dependencies & tools
+        shell: bash
+        run: |
+          set -euxo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio curl erofs-utils flex \
+            g++-multilib gcc-multilib git git-lfs gnupg gperf imagemagick \
+            lib32ncurses-dev lib32readline-dev lib32z1-dev libelf-dev \
+            liblz4-tool lz4 libncurses6 libsdl1.2-dev libssl-dev libxml2 \
+            libxml2-utils lzop pngcrush python-is-python3 python3 rsync \
+            schedtool squashfs-tools unzip xsltproc zip zlib1g-dev jq
+
+          if ! command -v gh >/dev/null 2>&1; then
+            curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+              | sudo dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg
+            echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+              | sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null
+            sudo apt-get update -qq && sudo apt-get install -y gh
+          fi
+
+          mkdir -p "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          if ! command -v repo >/dev/null 2>&1; then
+            curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/.local/bin/repo"
+            chmod +x "$HOME/.local/bin/repo"
+          fi
+
+          if ! command -v payload-dumper-go >/dev/null 2>&1; then
+            PDG_VER="1.2.2"
+            curl -fsSL "https://github.com/ssut/payload-dumper-go/releases/download/${PDG_VER}/payload-dumper-go_${PDG_VER}_linux_amd64.tar.gz" \
+              -o "$WORK_TMP/payload-dumper-go.tar.gz"
+            tar -xzf "$WORK_TMP/payload-dumper-go.tar.gz" -C "$HOME/.local/bin" payload-dumper-go
+            chmod +x "$HOME/.local/bin/payload-dumper-go"
+            rm -f "$WORK_TMP/payload-dumper-go.tar.gz"
+          fi
+
+          git config --global user.name "Seuj09 CI"
+          git config --global user.email "ci@seuj09.local"
+          git config --global color.ui false
+          git lfs install --skip-repo
+
+          ccache -M 50G
+          ccache -o compression=true
+
+      - name: Sync LunarisOS 3.14 source tree
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd "$ROM_DIR"
+          repo init -u "$LUNARIS_MANIFEST_URL" -b "$LUNARIS_MANIFEST_BRANCH" --git-lfs --depth=1
+          JOBS=$(nproc)
+          if [ "$JOBS" -gt 16 ]; then JOBS=16; fi
+          repo sync -c --no-clone-bundle --no-tags --force-sync --optimized-fetch --prune -j"$JOBS" \
+            || repo sync -c --no-clone-bundle --no-tags --force-sync -j4
+
+      - name: Checkout X6525 device & vendor trees
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          rm -rf "$ROM_DIR/device/infinix/X6525" "$ROM_DIR/vendor/infinix/X6525"
+          git clone --depth=1 -b lunaris-16.2 "https://github.com/${DEVICE_REPO}.git" "$ROM_DIR/device/infinix/X6525"
+          # Ensure we build the exact commit that triggered this workflow
+          git -C "$ROM_DIR/device/infinix/X6525" fetch --depth=1 origin "${{ github.sha }}"
+          git -C "$ROM_DIR/device/infinix/X6525" checkout -q "${{ github.sha }}"
+          git -C "$ROM_DIR/device/infinix/X6525" log -n 1 --oneline
+
+          git clone --depth=1 -b lunaris-16.2 "https://github.com/${VENDOR_REPO}.git" "$ROM_DIR/vendor/infinix/X6525"
+          git -C "$ROM_DIR/vendor/infinix/X6525" log -n 1 --oneline
+
+      - name: Extract proprietary vendor & odm blobs from Release V2
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          BLOB_WORK="$WORK_TMP/v2-blobs"
+          rm -rf "$BLOB_WORK"
+          mkdir -p "$BLOB_WORK/parts" "$BLOB_WORK/imgs" "$BLOB_WORK/extracted"
+
+          gh release download "$V2_RELEASE_TAG" -R "$DEVICE_REPO" \
+            -p "Lunaris-AOSP-X6525-Community-3.14-GMS-2026121406.zip.part*" \
+            -p "Lunaris-AOSP-X6525-Community-3.14-GMS-2026121406.zip.sha256sum" \
+            -D "$BLOB_WORK/parts"
+
+          cat "$BLOB_WORK/parts"/Lunaris-AOSP-X6525-Community-3.14-GMS-2026121406.zip.part* \
+            > "$BLOB_WORK/rom_v2.zip"
+          rm -rf "$BLOB_WORK/parts"
+
+          unzip -p "$BLOB_WORK/rom_v2.zip" payload.bin > "$BLOB_WORK/payload.bin"
+          rm -f "$BLOB_WORK/rom_v2.zip"
+
+          payload-dumper-go -c "$(nproc)" -p vendor,odm -o "$BLOB_WORK/imgs" "$BLOB_WORK/payload.bin"
+          rm -f "$BLOB_WORK/payload.bin"
+
+          PROP_OUT="$ROM_DIR/vendor/infinix/X6525/proprietary"
+          mkdir -p "$PROP_OUT/vendor" "$PROP_OUT/odm"
+
+          for part in vendor odm; do
+            img="$BLOB_WORK/imgs/${part}.img"
+            test -s "$img"
+            if fsck.erofs --extract="$PROP_OUT/$part" "$img" >/dev/null 2>&1; then
+              echo "Extracted ${part}.img via fsck.erofs"
+            else
+              MNT="$BLOB_WORK/mnt_${part}"
+              mkdir -p "$MNT"
+              sudo mount -o ro,loop "$img" "$MNT"
+              sudo rsync -a "$MNT/" "$PROP_OUT/$part/"
+              sudo umount "$MNT"
+              sudo chown -R "$(id -u):$(id -g)" "$PROP_OUT/$part"
+              echo "Extracted ${part}.img via loop mount"
+            fi
+          done
+
+          rm -rf "$BLOB_WORK"
+          echo "Vendor blob files: $(find "$PROP_OUT/vendor" -type f | wc -l)"
+          echo "ODM blob files   : $(find "$PROP_OUT/odm" -type f | wc -l)"
+
+      - name: Populate Linux 5.15.178 prebuilts (kernel, DTB, DTBO, modules, firmware)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          PB="$ROM_DIR/device/infinix/X6525/prebuilts"
+          PB_WORK="$WORK_TMP/prebuilts"
+          rm -rf "$PB_WORK"
+          mkdir -p "$PB_WORK/v2" "$PB_WORK/unpacked_boot" "$PB_WORK/unpacked_vb" \
+            "$PB/dtb" "$PB/modules" "$PB/recovery_modules" "$PB/firmware"
+
+          UNPACK="$ROM_DIR/system/tools/mkbootimg/unpack_bootimg.py"
+          test -f "$UNPACK"
+
+          # Always grab V2 boot/dtbo/vendor_boot (provides touch firmware even in kernel-ci-latest mode)
+          gh release download "$V2_RELEASE_TAG" -R "$DEVICE_REPO" \
+            -p "boot.img" -p "dtbo.img" -p "vendor_boot.img" \
+            -D "$PB_WORK/v2"
+
+          python3 "$UNPACK" --boot_img "$PB_WORK/v2/boot.img" --out "$PB_WORK/unpacked_boot"
+          python3 "$UNPACK" --boot_img "$PB_WORK/v2/vendor_boot.img" --out "$PB_WORK/unpacked_vb"
+
+          # Unpack all LZ4 vendor/recovery ramdisks from vendor_boot.img
+          mkdir -p "$PB_WORK/ramdisk_all"
+          for rd in "$PB_WORK/unpacked_vb"/vendor_ramdisk*; do
+            [ -f "$rd" ] || continue
+            sub="$PB_WORK/ramdisk_all/$(basename "$rd")"
+            mkdir -p "$sub"
+            (cd "$sub" && lz4 -dc "$rd" | cpio -idmu --quiet 2>/dev/null || gzip -dc "$rd" | cpio -idmu --quiet 2>/dev/null)
+          done
+
+          # Populate touch firmware from V2 ramdisk
+          for fw in hdl_firmware_00.img hdl_firmware_01.img focaltech_ts_fw.bin novatek_ts_fw.bin; do
+            found=$(find "$PB_WORK/ramdisk_all" -name "$fw" -type f | head -n 1)
+            test -n "$found"
+            cp -f "$found" "$PB/firmware/$fw"
+          done
+
+          if [ "${{ inputs.kernel_source }}" = "release-v2" ]; then
+            cp -f "$PB_WORK/unpacked_boot/kernel" "$PB/kernel"
+            cp -f "$PB_WORK/unpacked_vb/dtb" "$PB/dtb/dtb.dtb"
+            cp -f "$PB_WORK/v2/dtbo.img" "$PB/dtbo.img"
+
+            # Copy all vendor_boot modules from ramdisk
+            find "$PB_WORK/ramdisk_all" -path '*/lib/modules/*.ko' ! -path '*/vendor/lib/modules/*' -exec cp -f {} "$PB/modules/" \;
+            ov_ko=$(find "$PB_WORK/ramdisk_all" -name 'omnivision_tcm-modules.ko' -type f | head -n 1)
+            test -n "$ov_ko"
+            cp -f "$ov_ko" "$PB/recovery_modules/omnivision_tcm-modules.ko"
+          else
+            # Pull latest successful x6525-5.15 kernel CI artifact & keep vermagic 100% matched
+            RUN_ID=$(gh run list -R "$KERNEL_REPO" -b x6525-5.15 -s success -L 1 --json databaseId --jq '.[0].databaseId')
+            test -n "$RUN_ID"
+            echo "Downloading 5.15 kernel artifacts from $KERNEL_REPO run $RUN_ID"
+            mkdir -p "$PB_WORK/kci"
+            gh run download "$RUN_ID" -R "$KERNEL_REPO" -D "$PB_WORK/kci"
+
+            K_IMG=$(find "$PB_WORK/kci" -name 'Image' -type f | head -n 1)
+            K_DTB=$(find "$PB_WORK/kci" -name 'dtb-vendor_boot.img' -type f | head -n 1)
+            K_DTBO=$(find "$PB_WORK/kci" -name 'dtbo.img' -type f | head -n 1)
+            test -f "$K_IMG" && test -f "$K_DTB" && test -f "$K_DTBO"
+
+            cp -f "$K_IMG" "$PB/kernel"
+            cp -f "$K_DTB" "$PB/dtb/dtb.dtb"
+            cp -f "$K_DTBO" "$PB/dtbo.img"
+
+            VB_DIR=$(find "$PB_WORK/kci" -type d -name 'vendor_boot' | head -n 1)
+            DLKM_DIR=$(find "$PB_WORK/kci" -type d -name 'vendor_dlkm' | head -n 1)
+            test -d "$VB_DIR" && test -d "$DLKM_DIR"
+
+            rm -f "$PB/modules"/*.ko "$PB/recovery_modules"/*.ko "$PB/vendor_dlkm"/*.ko
+            cp -f "$VB_DIR"/*.ko "$PB/modules/"
+            cp -f "$VB_DIR/omnivision_tcm-modules.ko" "$PB/recovery_modules/omnivision_tcm-modules.ko"
+            cp -f "$DLKM_DIR"/* "$PB/vendor_dlkm/"
+
+            # Sync vendor_boot modules.load{,.recovery} if artifact includes them
+            if [ -f "$VB_DIR/modules.load" ]; then
+              cp -f "$VB_DIR/modules.load" "$ROM_DIR/device/infinix/X6525/rootdir/etc/modules.load"
+              cp -f "$VB_DIR/modules.load" "$ROM_DIR/device/infinix/X6525/rootdir/etc/modules.load.recovery"
+            fi
+          fi
+
+          # Verify Unisoc LK DTB table magic (must be 0xd7b7ab1e, NEVER raw 0xd00dfeed)
+          MAGIC=$(xxd -p -l 4 "$PB/dtb/dtb.dtb")
+          echo "prebuilts/dtb/dtb.dtb magic: 0x$MAGIC"
+          if [ "$MAGIC" != "d7b7ab1e" ]; then
+            echo "ERROR: prebuilts/dtb/dtb.dtb has magic 0x$MAGIC (expected Unisoc LK DT table 0xd7b7ab1e)" >&2
+            exit 1
+          fi
+
+          # Verify vermagic alignment across vendor_boot & vendor_dlkm
+          echo "vendor_boot module count: $(ls -1 "$PB/modules"/*.ko | wc -l)"
+          echo "vendor_dlkm module count: $(ls -1 "$PB/vendor_dlkm"/*.ko | wc -l)"
+          modinfo -F vermagic "$PB/modules"/sprd-drm.ko "$PB/vendor_dlkm"/mali_kbase.ko "$PB/recovery_modules"/omnivision_tcm-modules.ko | sort -u
+
+          rm -rf "$PB_WORK"
+
+      - name: Apply X6525 framework & GameSpace patches
+        shell: bash
+        run: |
+          set -euxo pipefail
+          PDIR="$ROM_DIR/device/infinix/X6525/patches"
+
+          apply_patch() {
+            local repo_path="$1"
+            local patch_file="$2"
+            echo "=== Applying $(basename "$patch_file") -> $repo_path ==="
+            cd "$ROM_DIR/$repo_path"
+            if git apply --check "$patch_file" 2>/dev/null; then
+              git apply "$patch_file"
+            elif git apply --3way "$patch_file" 2>/dev/null; then
+              echo "Applied via git apply --3way"
+            else
+              patch -p1 --fuzz=3 -l --no-backup-if-mismatch < "$patch_file"
+            fi
+            git status --short
+          }
+
+          apply_patch "frameworks/base" "$PDIR/frameworks_base_sprd_12bit_backlight.patch"
+          apply_patch "frameworks/base" "$PDIR/frameworks_base_pulsecore_bridge.patch"
+          apply_patch "packages/apps/GameSpace" "$PDIR/gamespace_interventions.patch"
+
+      - name: Pre-build DT & vendor sanity gate
+        shell: bash
+        run: |
+          set -euxo pipefail
+          DT="$ROM_DIR/device/infinix/X6525"
+          VT="$ROM_DIR/vendor/infinix/X6525"
+
+          test -s "$DT/prebuilts/kernel"
+          test -s "$DT/prebuilts/dtb/dtb.dtb"
+          test -s "$DT/prebuilts/dtbo.img"
+          test -s "$DT/prebuilts/recovery_modules/omnivision_tcm-modules.ko"
+          for fw in hdl_firmware_00.img hdl_firmware_01.img focaltech_ts_fw.bin novatek_ts_fw.bin; do
+            test -s "$DT/prebuilts/firmware/$fw"
+          done
+          test -s "$VT/proprietary/vendor/etc/vintf/manifest/face-default.xml"
+
+          # Verify vendor_dlkm 1:1 parity
+          DLKM_DIFF=$(comm -3 <(sort "$DT/prebuilts/vendor_dlkm/modules.load") <(ls "$DT/prebuilts/vendor_dlkm"/*.ko | xargs -n1 basename | sort))
+          if [ -n "$DLKM_DIFF" ]; then
+            echo "ERROR: vendor_dlkm mismatch:" >&2
+            echo "$DLKM_DIFF" >&2
+            exit 1
+          fi
+          echo "Pre-build sanity gate PASSED."
+
+      - name: Build LunarisOS 3.14 (mka bacon)
+        shell: bash
+        run: |
+          set -eo pipefail
+          cd "$ROM_DIR"
+          ulimit -n 65536 || true
+
+          export USE_CCACHE=1
+          export CCACHE_EXEC=/usr/bin/ccache
+          export CCACHE_DIR="$CCACHE_DIR"
+          export WITH_GMS="${{ inputs.with_gms }}"
+          export BUILD_USERNAME="Seuj09"
+          export BUILD_HOSTNAME="lunaris-ci"
+
+          source build/envsetup.sh
+          breakfast X6525 "${{ inputs.build_type }}"
+
+          if [ "${{ inputs.clean_build }}" = "true" ]; then
+            mka clean
+          else
+            mka installclean || true
+          fi
+
+          if ! mka bacon; then
+            echo "=== Build failed — last 120 lines of out/error.log ==="
+            tail -n 120 out/error.log 2>/dev/null || true
+            exit 1
+          fi
+
+          ccache -s
+
+      - name: Package & verify outputs
+        id: pkg
+        shell: bash
+        run: |
+          set -euxo pipefail
+          OUT="$ROM_DIR/out/target/product/X6525"
+          STAGE="$WORK_TMP/release-stage"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+
+          ZIP_FILE=$(ls -1t "$OUT"/Lunaris-AOSP-X6525-*.zip | head -n 1)
+          test -s "$ZIP_FILE"
+          ZIP_BASE=$(basename "$ZIP_FILE")
+
+          # Verify /vendor/lib/modules symlink exists in built vendor tree
+          ls -la "$OUT/vendor/lib/modules" || echo "WARNING: /vendor/lib/modules symlink missing in OUT/vendor!"
+
+          for img in boot.img dtbo.img vendor_boot.img vendor_dlkm.img; do
+            if [ -s "$OUT/$img" ]; then
+              cp -f "$OUT/$img" "$STAGE/$img"
+            fi
+          done
+
+          # Split ROM zip into <1.8GiB chunks for GitHub Release 2GiB file limit
+          (cd "$OUT" && sha256sum "$ZIP_BASE") > "$STAGE/${ZIP_BASE}.sha256sum"
+          split -b 1800M -d "$ZIP_FILE" "$STAGE/${ZIP_BASE}.part"
+          (cd "$STAGE" && sha256sum *.img "${ZIP_BASE}".part* > SHA256SUMS.txt)
+
+          TAG="v3.14-ci-$(date -u +%Y%m%d-%H%M)"
+          echo "STAGE=$STAGE" >> "$GITHUB_ENV"
+          echo "ZIP_BASE=$ZIP_BASE" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          ls -lh "$STAGE"
+
+      - name: Upload draft GitHub Release
+        if: inputs.upload_release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          NOTES=$(cat <<EOF
+          Automated LunarisOS 3.14 (Android 16 QPR2) CI build for **Infinix Smart 8 (X6525)**.
+
+          - **Device Tree Commit:** \`${{ github.sha }}\` (\`lunaris-16.2\`)
+          - **Variant:** \`${{ inputs.build_type }}\` | \`WITH_GMS=${{ inputs.with_gms }}\`
+          - **Kernel Prebuilts:** \`${{ inputs.kernel_source }}\`
+          - **ROM Zip:** \`${ZIP_BASE}\`
+
+          ### Reassemble
+          \`\`\`sh
+          cat ${ZIP_BASE}.part* > ${ZIP_BASE}
+          sha256sum -c ${ZIP_BASE}.sha256sum
+          \`\`\`
+          EOF
+          )
+          gh release create "$RELEASE_TAG" \
+            -R "$DEVICE_REPO" \
+            --draft \
+            --target "${{ github.sha }}" \
+            --title "LunarisOS 3.14 CI — X6525 (${RELEASE_TAG})" \
+            --notes "$NOTES" \
+            "$STAGE"/*
