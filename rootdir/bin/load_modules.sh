@@ -14,7 +14,6 @@ load_if_missing()
 
 load_panel()
 {
-    load_if_missing gpio /vendor/lib/modules/gpio.ko
     load_if_missing omnivision_tcm_modules /lib/modules/omnivision_tcm-modules.ko
     load_if_missing omnivision_tcm_modules /vendor/lib/modules/omnivision_tcm-modules.ko
 }

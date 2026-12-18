@@ -27,27 +27,28 @@
     <!-- IPS LCD does not need burn-in shift wakeups -->
     <bool name="config_enableBurnInProtection">false</bool>
 
-    <!-- Smooth Display (60Hz / 90Hz dynamic refresh rate) -->
+    <!-- Smooth Display (locked 90Hz default; 60/90Hz switchable via pulsecore-dt hz) -->
     <integer name="config_defaultPeakRefreshRate">90</integer>
-    <integer name="config_defaultRefreshRate">0</integer>
+    <integer name="config_defaultRefreshRate">90</integer>
 
     <!-- 3.5mm Audio Jack: Unisoc SC2730 reports jack insert via evdev input switch (SW_HEADPHONE_INSERT) -->
     <bool name="config_useDevInputEventForAudioJack">true</bool>
 
-    <!-- 4 GB RAM / Linux 5.4 ActivityManager tuning (kernel-agnostic):
+    <!-- 3 GB / 4 GB RAM ActivityManager tuning (kernel-agnostic):
          Cap unfrozen cached processes (AOSP 16 defaults to 128) and disable periodic
          /proc/smaps_rollup PSS walks (uses O(1) RSS instead, avoiding mmap_sem stalls). -->
     <integer name="config_customizedMaxCachedProcesses">24</integer>
     <bool name="config_am_disablePssProfiling">true</bool>
 
-    <!-- PinnerService: lock hot AOT framework/UI native code in RAM (~35MB) to prevent eMMC page-faults -->
+    <!-- PinnerService: lock hot AOT framework/UI/SurfaceFlinger native code in RAM (~64MB worst-case, 3 GB + 4 GB safe) -->
     <string-array name="config_defaultPinnerServiceFiles" translatable="false">
         <item>"/system/framework/arm64/boot-framework.oat"</item>
+        <item>"/system/lib64/libsurfaceflinger.so"</item>
         <item>"/system/lib64/libgui.so"</item>
         <item>"/system/lib64/libhwui.so"</item>
         <item>"/system_ext/priv-app/SystemUI/SystemUI.apk"</item>
     </string-array>
-    <integer name="config_pinnerHomePinBytes">33554432</integer>
-    <integer name="config_pinnerWebviewPinBytes">16777216</integer>
+    <integer name="config_pinnerHomePinBytes">25165824</integer>
+    <integer name="config_pinnerWebviewPinBytes">12582912</integer>
     <integer name="config_pinnerCameraPinBytes">0</integer>
 </resources>

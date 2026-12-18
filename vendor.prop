@@ -254,7 +254,7 @@ ro.vendor.media.wfd.resolution=2
 drm.service.enabled=true
 
 # ---- Power / LMK / ZRAM ----------------------------------------------------
-# 4 GB LPDDR4X + eMMC 5.1 AOSP 16 PSI lmkd tuning (verified against system/memory/lmkd):
+# 3 GB / 4 GB LPDDR4X + eMMC 5.1 AOSP 16 PSI lmkd tuning (verified against system/memory/lmkd):
 # - Catch file-cache thrashing (35%) and ZRAM saturation (15% free) early with
 #   kill_heaviest_task=true and lowmem_min_oom_score=701 (cached/idle apps) BEFORE
 #   direct-reclaim freezes starve audio DMA ("trrrttt" buzz) or trigger critical kills.
@@ -273,7 +273,7 @@ ro.lmk.kill_heaviest_task=true
 ro.lmk.kill_timeout_ms=100
 ro.lmk.lowmem_min_oom_score=701
 ro.lmk.pressure_after_kill_min_score=201
-ro.lmk.filecache_min_kb=65536
+ro.lmk.filecache_min_kb=49152
 ro.lmk.swap_compression_ratio=2
 ro.lmk.swap_compression_ratio_div=1
 ro.lmk.relaxed_available_memory=true
@@ -283,13 +283,13 @@ persist.vendor.powerhint.hint.enable=true
 # ---- Virtual A/B -----------------------------------------------------------
 ro.virtual_ab.compression.enabled=true
 ro.virtual_ab.compression.xor.enabled=false
-ro.virtual_ab.io_uring.enabled=false
+ro.virtual_ab.io_uring.enabled=true
 ro.virtual_ab.userspace.snapshots.enabled=true
 
 # ---- Misc ------------------------------------------------------------------
 ro.frp.pst=/dev/block/by-name/persist
 ro.oem_unlock_supported=1
-ro.incremental.enable=module:/vendor/lib/modules/incrementalfs.ko
+ro.incremental.enable=1
 service.wait_for_bootanim=1
 # Transsion device-name default used by the stock vendor components.
 ro.product.vendor.tran.device.name.default=Infinix SMART 8

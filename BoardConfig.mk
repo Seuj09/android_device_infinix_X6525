@@ -91,14 +91,17 @@ BOARD_MOVE_GSI_AVB_KEYS_TO_VENDOR_BOOT := true
 # ----------------------------------------------------------------------------
 # Kernel
 # ----------------------------------------------------------------------------
-# The stock kernel is used by default. Extract it from the device's boot.img /
-# vendor_boot.img / dtbo.img with tools/unpack-boot.sh (see docs/BRINGUP.md).
+# Prebuilt Linux 5.15.178 ThinLTO GKI kernel artifacts are used by default.
+# Populate prebuilts/ (kernel, dtb/dtb.dtb, dtbo.img, modules/*.ko,
+# recovery_modules/, firmware/*) before building; see prebuilts/README.md.
 #
-# To build the kernel from source instead, clone the kernel to
-# kernel/infinix/X6525, set TARGET_FORCE_PREBUILT_KERNEL := false and drop the
-# BOARD_PREBUILT_DTBIMAGE_DIR line. Building the Unisoc 5.4 GKI kernel inside
-# the Lineage build is fragile; most people build it out-of-tree and keep the
-# prebuilt path. See docs/BRINGUP.md.
+# To build the Linux 5.15.178 GKI kernel from source instead, clone the kernel
+# to kernel/infinix/X6525, set TARGET_FORCE_PREBUILT_KERNEL := false and drop
+# the BOARD_PREBUILT_DTBIMAGE_DIR line. Building the Unisoc 5.15 GKI kernel and
+# its out-of-tree modules inside the Android build is fragile; most builders
+# compile out-of-tree via build_x6525_515.sh (merging AOSP common gki_defconfig
+# with sprd_gki_x6525.fragment, clang r450784e) and keep the prebuilt path.
+# See prebuilts/README.md.
 TARGET_FORCE_PREBUILT_KERNEL := true
 ifeq ($(TARGET_FORCE_PREBUILT_KERNEL),true)
 TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilts/kernel
@@ -106,9 +109,12 @@ BOARD_PREBUILT_DTBIMAGE_DIR := $(DEVICE_PATH)/prebuilts/dtb
 BOARD_PREBUILT_DTBOIMAGE := $(DEVICE_PATH)/prebuilts/dtbo.img
 else
 TARGET_KERNEL_SOURCE := kernel/infinix/X6525
-TARGET_KERNEL_CONFIG := bg6_defconfig
+# gki_defconfig comes from AOSP common kernel + sprd_gki_x6525.fragment
+# (normally merged & built out-of-tree via build_x6525_515.sh).
+TARGET_KERNEL_CONFIG := gki_defconfig
+TARGET_KERNEL_ADDITIONAL_CONFIG := sprd_gki_x6525.fragment
 TARGET_KERNEL_CLANG_COMPILE := true
-TARGET_KERNEL_CLANG_VERSION := r416183b
+TARGET_KERNEL_CLANG_VERSION := r450784e
 BOARD_KERNEL_SEPARATED_DTBO := true
 endif
 
@@ -143,7 +149,7 @@ BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE := erofs
 BOARD_PRODUCTIMAGE_FILE_SYSTEM_TYPE := erofs
 BOARD_ODMIMAGE_FILE_SYSTEM_TYPE := erofs
 BOARD_VENDOR_DLKMIMAGE_FILE_SYSTEM_TYPE := erofs
-BOARD_EROFS_COMPRESSOR := lz4
+BOARD_EROFS_COMPRESSOR := lz4hc
 
 TARGET_USERIMAGES_USE_EXT4 := true
 TARGET_USERIMAGES_USE_F2FS := true

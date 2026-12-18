@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: The LineageOS Project
 # SPDX-License-Identifier: Apache-2.0
 #
-# PulseCore-DT v2.0.0 — Zero-Daemon, Kernel-Agnostic Device-Side Control Utility
-# for Infinix Smart 8 (X6525 / ums9230 / Mali-G57 MP1 Valhall / 4GB / eMMC 5.1).
+# PulseCore-DT v2.1.0 — Zero-Daemon, Kernel-Agnostic Device-Side Control Utility
+# for Infinix Smart 8 (X6525 / ums9230 / Mali-G57 MP1 Valhall / 3GB & 4GB+ / eMMC 5.1).
 #
 # Stands strong on Linux 5.15 PulseCore kernels (20ms Mali FEAS, HW Bypass
 # Charging, TEO cpuidle, Cgroup v2 freezer), Linux 5.4 PulseCore kernels, AND
@@ -25,20 +25,32 @@ read_node() {
     fi
 }
 
+get_ram_tier() {
+    mem_kb=$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo 2>/dev/null)
+    case "$mem_kb" in
+        ''|*[!0-9]*) echo "4gb"; return ;;
+    esac
+    if [ "$mem_kb" -lt 3500000 ]; then
+        echo "3gb"
+    else
+        echo "4gb"
+    fi
+}
+
 usage() {
     cat << 'EOF'
-PulseCore-DT v2.0.0 (X6525 Standalone Device-Side Engine — Zero Daemon)
+PulseCore-DT v2.1.0 (X6525 Standalone Device-Side Engine — Zero Daemon)
 
 Usage:
   pulsecore-dt status
-      Show kernel mode (PulseCore vs Generic Fallback), CPU/GPU clocks &
-      governors, AudioShield/RT uclamp, I/O scheduler, ZRAM, LMKD PSI,
-      ANGLE-Next mode, renderer/HWUI, blur engine, and thermals.
+      Show kernel mode (PulseCore vs Generic Fallback), RAM tier (3gb/4gb+),
+      CPU/GPU clocks & governors, AudioShield/RT uclamp, I/O scheduler, ZRAM,
+      LMKD PSI, ANGLE-Next mode, renderer/HWUI, blur engine, and thermals.
 
   pulsecore-dt profile <battery|balanced|smooth|bypass|gaming|ultra>
       Switch active performance profile LIVE on BOTH PulseCore kernels
       (including Ultra Game Fine-Tune) AND generic/third-party kernels
-      (tunes schedutil, uclamp, ADIOS/mq-deadline, readahead & 4GB VM).
+      (tunes schedutil, uclamp, ADIOS/mq-deadline, readahead & 3GB/4GB VM).
 
   pulsecore-dt game-on [package]
       Enter standalone gaming mode (works on ANY kernel!): saves current
@@ -94,16 +106,15 @@ Usage:
       Switch RenderEngine blur mode (darkmoon = lightweight Mali-G57 blur).
 
   pulsecore-dt hw-overlay <off|on|status>
-      Toggle Unisoc HWC multi-plane overlays (off = Mali-G57 GPU comp).
-
-  pulsecore-dt hz <auto|90|60|status>
-      Control TD4160 60/90 Hz display refresh rate (auto = dynamic 60<->90 Hz,
-      90 = locked 90 Hz, 60 = locked 60 Hz) and inspect live VBlank Hz.
       Toggle SurfaceFlinger HW Overlays (service call SurfaceFlinger 1008):
         off     Force GPU composition (fixes Unisoc HWC green flashes,
                 photo stalls & Facebook status-bar flicker on Android 16).
         on      Use stock Unisoc HWC hardware overlays.
         status  Show current persisted setting.
+
+  pulsecore-dt hz <auto|90|60|status>
+      Control TD4160 60/90 Hz display refresh rate (auto = dynamic 60<->90 Hz,
+      90 = locked 90 Hz, 60 = locked 60 Hz) and inspect live VBlank Hz.
 
   pulsecore-dt wifi <lowlat|balanced|status>
       Toggle Unisoc sc2355 Wi-Fi low-latency / power-save mode:
@@ -117,13 +128,15 @@ Usage:
       with automatic fallback/sync to /sys/kernel/pulsecore/thermflow/bypass.
 
   pulsecore-dt boot-tune
-      Apply ROM-native one-shot boot tunings (GPU/DISPC IRQ isolation, reclaim &
-      F2FS thread pinning, RT touch spi3, dynamic dm-* readahead, quiet F2FS,
-      and kernel-aware Mali-G57 20ms FEAS [5.15+] vs 50ms [5.4] polling).
+      Apply ROM-native one-shot boot tunings (Multi-IRQ isolation for GPU/
+      DISPC/eMMC/WCN, reclaim & F2FS thread pinning, RT touch spi3, dynamic
+      dm-* readahead, quiet F2FS, 3GB/4GB VM safety net, and kernel-aware
+      Mali-G57 20ms FEAS [5.15+] vs 50ms [5.4] polling).
 
   pulsecore-dt verify
       Run automated PASS/WARN/FAIL self-test of all boot-safety, touch-lag,
-      MGLRU=0, audio cushion, ANGLE prop length, and VM/IO invariants.
+      Mali r40p0 hazard props, Multi-IRQ isolation, MGLRU=0, audio cushion,
+      ANGLE prop length, 5.15 IncrementalFS, and 3GB/4GB VM/IO invariants.
 EOF
 }
 
@@ -155,8 +168,13 @@ cmd_status() {
         KMODE="Generic / Third-Party Kernel (PulseCore-DT Standalone Active)"
     fi
 
+    ram_tier=$(get_ram_tier)
+    ram_label="4gb+"
+    [ "$ram_tier" = "3gb" ] && ram_label="3gb"
+
     echo "=== PulseCore-DT v$(getprop ro.pulsecore.dt.version 2>/dev/null) ==="
     echo "Kernel       : $(uname -r)"
+    echo "RAM Tier     : $ram_label"
     echo "Engine Mode  : $KMODE"
     echo "DT Profile   : $(getprop persist.sys.pulsecore.profile)"
     if [ -r /sys/kernel/pulsecore/status ]; then
@@ -237,6 +255,19 @@ cmd_status() {
 }
 
 apply_generic_profile() {
+    ram_tier=$(get_ram_tier)
+    if [ "$ram_tier" = "3gb" ]; then
+        efk_daily=8192
+        efk_game=12288
+        ra_daily=128
+        ra_game=256
+    else
+        efk_daily=12288
+        efk_game=16384
+        ra_daily=256
+        ra_game=512
+    fi
+
     case "$1" in
         battery)
             w /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 2000
@@ -246,6 +277,7 @@ apply_generic_profile() {
             w /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 4000
             w /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 15
             w /dev/cpuctl/top-app/cpu.uclamp.min 0
+            w /dev/cpuctl/foreground/cpu.uclamp.min 0
             w /dev/cpuctl/background/cpu.uclamp.max 30
             w /sys/block/mmcblk0/queue/iosched/read_expire 96
             w /sys/block/mmcblk0/queue/iosched/writes_starved 2
@@ -261,29 +293,31 @@ apply_generic_profile() {
             w /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 12000
             w /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 20
             w /dev/cpuctl/top-app/cpu.uclamp.min 5
+            w /dev/cpuctl/foreground/cpu.uclamp.min 5
             w /dev/cpuctl/background/cpu.uclamp.max 40
             w /sys/block/mmcblk0/queue/iosched/read_expire 64
             w /sys/block/mmcblk0/queue/iosched/writes_starved 2
             w /sys/block/mmcblk0/queue/iosched/fifo_batch 8
-            w /sys/block/mmcblk0/queue/read_ahead_kb 256
-            w /proc/sys/vm/extra_free_kbytes 12288
+            w /sys/block/mmcblk0/queue/read_ahead_kb "$ra_daily"
+            w /proc/sys/vm/extra_free_kbytes "$efk_daily"
             ;;
         smooth)
-            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 500
-            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 12000
-            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/freq_margin 20
+            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 0
+            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 16000
+            w /sys/devices/system/cpu/cpufreq/policy0/schedutil/freq_margin 25
             w /sys/devices/system/cpu/cpufreq/policy6/schedutil/up_rate_limit_us 0
-            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 16000
-            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 25
-            w /dev/cpuctl/top-app/cpu.uclamp.min 10
+            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 20000
+            w /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 30
+            w /dev/cpuctl/top-app/cpu.uclamp.min 20
+            w /dev/cpuctl/foreground/cpu.uclamp.min 10
             w /dev/cpuctl/background/cpu.uclamp.max 40
             w /sys/block/mmcblk0/queue/iosched/global_latency_window 18000000
             w /sys/block/mmcblk0/queue/iosched/batch_limit_write 8
             w /sys/block/mmcblk0/queue/iosched/read_expire 64
             w /sys/block/mmcblk0/queue/iosched/writes_starved 2
             w /sys/block/mmcblk0/queue/iosched/fifo_batch 8
-            w /sys/block/mmcblk0/queue/read_ahead_kb 256
-            w /proc/sys/vm/extra_free_kbytes 12288
+            w /sys/block/mmcblk0/queue/read_ahead_kb "$ra_daily"
+            w /proc/sys/vm/extra_free_kbytes "$efk_daily"
             ;;
         gaming)
             w /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 0
@@ -293,14 +327,15 @@ apply_generic_profile() {
             w /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 20000
             w /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 30
             w /dev/cpuctl/top-app/cpu.uclamp.min 25
+            w /dev/cpuctl/foreground/cpu.uclamp.min 15
             w /dev/cpuctl/background/cpu.uclamp.max 30
             w /sys/block/mmcblk0/queue/iosched/global_latency_window 18000000
             w /sys/block/mmcblk0/queue/iosched/batch_limit_write 8
             w /sys/block/mmcblk0/queue/iosched/read_expire 32
             w /sys/block/mmcblk0/queue/iosched/writes_starved 1
             w /sys/block/mmcblk0/queue/iosched/fifo_batch 6
-            w /sys/block/mmcblk0/queue/read_ahead_kb 512
-            w /proc/sys/vm/extra_free_kbytes 16384
+            w /sys/block/mmcblk0/queue/read_ahead_kb "$ra_game"
+            w /proc/sys/vm/extra_free_kbytes "$efk_game"
             ;;
         ultra)
             w /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 0
@@ -310,14 +345,15 @@ apply_generic_profile() {
             w /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 25000
             w /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 35
             w /dev/cpuctl/top-app/cpu.uclamp.min 35
+            w /dev/cpuctl/foreground/cpu.uclamp.min 15
             w /dev/cpuctl/background/cpu.uclamp.max 25
             w /sys/block/mmcblk0/queue/iosched/global_latency_window 20000000
             w /sys/block/mmcblk0/queue/iosched/batch_limit_write 6
             w /sys/block/mmcblk0/queue/iosched/read_expire 32
             w /sys/block/mmcblk0/queue/iosched/writes_starved 1
             w /sys/block/mmcblk0/queue/iosched/fifo_batch 4
-            w /sys/block/mmcblk0/queue/read_ahead_kb 512
-            w /proc/sys/vm/extra_free_kbytes 16384
+            w /sys/block/mmcblk0/queue/read_ahead_kb "$ra_game"
+            w /proc/sys/vm/extra_free_kbytes "$efk_game"
             ;;
     esac
 }
@@ -698,9 +734,17 @@ cmd_audio_check() {
 }
 
 cmd_game_prep() {
-    echo "PulseCore-DT: trimming background caches for clean 4GB gaming headroom..."
+    ram_tier=$(get_ram_tier)
+    if [ "$ram_tier" = "3gb" ]; then
+        trim_sz="256M"
+        ram_label="3GB"
+    else
+        trim_sz="512M"
+        ram_label="4GB+"
+    fi
+    echo "PulseCore-DT: trimming background caches (${trim_sz}) for clean ${ram_label} gaming headroom..."
     am kill-all >/dev/null 2>&1 || true
-    pm trim-caches 512M >/dev/null 2>&1 || true
+    pm trim-caches "$trim_sz" >/dev/null 2>&1 || true
     rescue_audio_cpuset >/dev/null 2>&1 || true
     sync
     echo "Done. MemAvailable: $(awk '/MemAvailable/{print $2 " " $3}' /proc/meminfo 2>/dev/null)"
@@ -772,7 +816,12 @@ cmd_verify() {
         esac
     }
 
-    echo "=== PulseCore-DT v1.3.1 Self-Verification ==="
+    ram_tier=$(get_ram_tier)
+    ram_label="4gb+"
+    [ "$ram_tier" = "3gb" ] && ram_label="3gb"
+
+    echo "=== PulseCore-DT v2.1.0 Self-Verification ==="
+    echo "RAM Tier     : $ram_label"
     [ "$(getprop debug.sf.latch_unsignaled)" = "1" ] && chk PASS "debug.sf.latch_unsignaled=1 (zero touch-lag)" || chk FAIL "debug.sf.latch_unsignaled != 1"
     sf_live=$(sf_hw_overlay_live)
     sf_prop=$(getprop persist.sys.pulsecore.disable_hw_overlays)
@@ -786,9 +835,21 @@ cmd_verify() {
         chk WARN "Unisoc HWC overlays enabled (run 'pulsecore-dt hw-overlay off' if green flashes appear)"
     fi
     [ "$(getprop debug.sf.predict_hwc_composition_strategy)" != "1" ] && chk PASS "predict_hwc_composition_strategy off (zero status-bar/HWC flicker)" || chk FAIL "debug.sf.predict_hwc_composition_strategy=1 (causes status bar & green HWC flashes!)"
+    for hp in \
+        debug.sf.enable_gl_backpressure \
+        service.sf.prime_shader_cache \
+        debug.hwui.use_buffer_age \
+        debug.hwui.use_partial_updates; do
+        hv=$(getprop "$hp" 2>/dev/null)
+        if [ "$hv" != "true" ] && [ "$hv" != "1" ]; then
+            chk PASS "Mali r40p0 hazard off: ${hp}=${hv:-unset}"
+        else
+            chk FAIL "Mali r40p0 hazard active: ${hp}=${hv} (remove from product.prop!)"
+        fi
+    done
     [ "$(getprop debug.hwui.use_gpu_pixel_buffers)" != "false" ] && chk PASS "HWUI PBOs stock (fast async photo texture uploads)" || chk WARN "debug.hwui.use_gpu_pixel_buffers=false (can stall photo uploads)"
     [ "$(getprop ro.egl.blobcache.multifile)" != "true" ] && chk PASS "EGL blobcache stock (Mali r40p0 glitch-free)" || chk WARN "ro.egl.blobcache.multifile=true (may glitch on Mali r40p0)"
-    [ "$(getprop debug.hwui.app_memory_policy)" = "lowram" ] && chk PASS "HWUI app_memory_policy=lowram (4GB UMA background GPU cache purge)" || chk WARN "HWUI app_memory_policy=$(getprop debug.hwui.app_memory_policy) (recommend lowram on 4GB)"
+    [ "$(getprop debug.hwui.app_memory_policy)" = "lowram" ] && chk PASS "HWUI app_memory_policy=lowram (${ram_label} UMA background GPU cache purge)" || chk WARN "HWUI app_memory_policy=$(getprop debug.hwui.app_memory_policy) (recommend lowram on ${ram_label})"
 
     hw_ren=$(getprop persist.sys.ax_hwui_renderer)
     [ -n "$hw_ren" ] || hw_ren=$(getprop debug.hwui.renderer)
@@ -809,7 +870,7 @@ cmd_verify() {
     fi
 
     mttl=$(read_node /sys/kernel/mm/lru_gen/min_ttl_ms)
-    [ "$mttl" = "0" ] && chk PASS "MGLRU min_ttl_ms=0 (4GB OOM-storm safe)" || chk WARN "MGLRU min_ttl_ms=$mttl (recommend 0 on 4GB)"
+    [ "$mttl" = "0" ] && chk PASS "MGLRU min_ttl_ms=0 (${ram_label} OOM-storm safe)" || chk WARN "MGLRU min_ttl_ms=$mttl (recommend 0 on ${ram_label})"
 
     rt_ucl=$(read_node /proc/sys/kernel/sched_util_clamp_min_rt_default)
     [ "$rt_ucl" = "1024" ] && chk PASS "sched_util_clamp_min_rt_default=1024 (RT audio protected)" || chk WARN "sched_util_clamp_min_rt_default=$rt_ucl"
@@ -838,9 +899,57 @@ cmd_verify() {
     wsf=$(read_node /proc/sys/vm/watermark_scale_factor)
     efk=$(read_node /proc/sys/vm/extra_free_kbytes)
     cp_val=$(read_node /proc/sys/vm/compaction_proactiveness)
-    [ "$wsf" != "n/a" ] && [ "$wsf" -ge 30 ] && chk PASS "VM cushion wsf=$wsf efk=${efk}KB" || chk WARN "VM cushion wsf=$wsf efk=$efk"
-    [ "$cp_val" != "n/a" ] && [ "$cp_val" -ge 5 ] && [ "$cp_val" -le 20 ] && chk PASS "compaction_proactiveness=$cp_val (CompactGuard defrag ready)" || chk WARN "compaction_proactiveness=$cp_val (recommend 10 for VSP/SkiaVK contiguous blocks)"
+    if [ "$ram_tier" = "3gb" ]; then
+        wsf_min=30
+        efk_min=8192
+    else
+        wsf_min=35
+        efk_min=12288
+    fi
+    wsf_ok=0
+    efk_ok=0
+    case "$wsf" in
+        ''|*[!0-9]*) ;;
+        *) [ "$wsf" -ge "$wsf_min" ] && wsf_ok=1 ;;
+    esac
+    case "$efk" in
+        ''|*[!0-9]*) ;;
+        *) [ "$efk" -ge "$efk_min" ] && efk_ok=1 ;;
+    esac
+    if [ "$wsf_ok" -eq 1 ] && [ "$efk_ok" -eq 1 ]; then
+        chk PASS "VM cushion (${ram_label}): wsf=${wsf}>=${wsf_min} efk=${efk}KB>=${efk_min}KB"
+    else
+        chk WARN "VM cushion (${ram_label}): wsf=${wsf} efk=${efk}KB (recommend wsf>=${wsf_min} efk>=${efk_min}KB)"
+    fi
+    [ "$cp_val" != "n/a" ] && [ -n "$cp_val" ] && [ "$cp_val" -ge 5 ] && [ "$cp_val" -le 20 ] && chk PASS "compaction_proactiveness=$cp_val (CompactGuard defrag ready)" || chk WARN "compaction_proactiveness=$cp_val (recommend 10 for VSP/SkiaVK contiguous blocks)"
     [ "$(getprop persist.sys.pulsecore.wifi_lowlat)" = "1" ] && chk PASS "Wi-Fi sc2355 low-latency mode enabled (anti-buffering)" || chk WARN "Wi-Fi sc2355 in power-save mode (run 'pulsecore-dt wifi lowlat' if video buffers)"
+    gpu_irqs=$(awk '/23100000\.gpu/{if ($1 ~ /^[0-9]+:$/) {gsub(":","",$1); print $1}}' /proc/interrupts 2>/dev/null)
+    if [ -n "$gpu_irqs" ]; then
+        gpu_irq_total=0
+        gpu_irq_bad=""
+        for irq in $gpu_irqs; do
+            gpu_irq_total=$((gpu_irq_total + 1))
+            aff=$(read_node "/proc/irq/$irq/smp_affinity" | tr -d ' \t\r\n' | tr 'A-F' 'a-f')
+            aff_trim="$aff"
+            while :; do
+                case "$aff_trim" in
+                    0*) aff_trim=${aff_trim#0} ;;
+                    ,*) aff_trim=${aff_trim#,} ;;
+                    *) break ;;
+                esac
+            done
+            if [ "$aff_trim" != "10" ]; then
+                gpu_irq_bad="${gpu_irq_bad:+${gpu_irq_bad},}${irq}=${aff}"
+            fi
+        done
+        if [ -z "$gpu_irq_bad" ]; then
+            chk PASS "Mali-G57 Multi-IRQ isolated: all ${gpu_irq_total} 23100000.gpu IRQs pinned to CPU4 (10)"
+        else
+            chk WARN "Mali-G57 Multi-IRQ mismatch (${gpu_irq_bad}; expected 10 — run 'pulsecore-dt boot-tune')"
+        fi
+    else
+        chk WARN "Mali-G57 23100000.gpu IRQs not found in /proc/interrupts"
+    fi
     g_js=$(read_node /sys/class/devfreq/23100000.gpu/device/js_scheduling_period)
     g_dvfs=$(read_node /sys/class/devfreq/23100000.gpu/device/dvfs_period)
     g_poll=$(read_node /sys/class/devfreq/23100000.gpu/polling_interval)
@@ -850,6 +959,8 @@ cmd_verify() {
             ;;
         *)
             [ "$g_js" = "33" ] && [ "$g_poll" = "20" ] && chk PASS "Mali-G57 5.15+ 20ms FEAS timing optimal (js=33ms poll=${g_poll}ms dvfs=${g_dvfs}ms)" || chk WARN "Mali-G57 5.15+ timing js=${g_js}ms poll=${g_poll}ms dvfs=${g_dvfs}ms (recommend 33/20)"
+            inc_en=$(getprop ro.incremental.enable 2>/dev/null)
+            [ "$inc_en" = "1" ] && chk PASS "ro.incremental.enable=1 (5.15+ built-in IncrementalFS active)" || chk WARN "ro.incremental.enable=${inc_en:-unset} (recommend 1 on 5.15+)"
             idle_gov=$(read_node /sys/devices/system/cpu/cpuidle/current_governor)
             [ "$idle_gov" = "teo" ] && chk PASS "CPUIdle governor=teo (low wake-latency + idle power savings)" || chk WARN "CPUIdle governor=$idle_gov (recommend teo on 5.15+)"
             [ -e /sys/fs/cgroup/cgroup.procs ] && chk PASS "Cgroup v2 active (/sys/fs/cgroup freezer ready)" || chk WARN "Cgroup v2 not mounted at /sys/fs/cgroup"
@@ -906,12 +1017,23 @@ cmd_boot_tune() {
     esac
     w /sys/class/devfreq/23100000.gpu/device/js_scheduling_period 33
 
-    # 2. Isolate Mali-G57 GPU IRQ -> CPU4 (0x10) and DISPC VSync IRQ -> CPU5 (0x20),
-    #    clearing GPU & 90Hz VBlank IRQs off CPU0 (touch/eMMC/background cpuset 0-3).
-    gpu_irq=$(awk '/23100000\.gpu/{gsub(":","",$1); print $1; exit}' /proc/interrupts 2>/dev/null)
-    [ -n "$gpu_irq" ] && w "/proc/irq/$gpu_irq/smp_affinity" 10
-    dpu_irq=$(awk '/DISPC/{gsub(":","",$1); print $1; exit}' /proc/interrupts 2>/dev/null)
-    [ -n "$dpu_irq" ] && w "/proc/irq/$dpu_irq/smp_affinity" 20
+    # 2. Multi-IRQ Isolation (clears GPU, VBlank, eMMC & WCN/Wi-Fi IRQs off CPU0):
+    #    - All Mali-G57 GPU IRQs (job/mmu/gpu) -> CPU4 (0x10)
+    #    - All DISPC VSync IRQs                -> CPU5 (0x20)
+    #    - eMMC (201d0000/sdhci/mmc0) IRQs     -> CPU2 (0x04)
+    #    - WCN / Wi-Fi (cpwcn/sprd_wlan/wcn)   -> CPU3 (0x08)
+    for irq in $(awk '/23100000\.gpu/{if ($1 ~ /^[0-9]+:$/) {gsub(":","",$1); print $1}}' /proc/interrupts 2>/dev/null); do
+        w "/proc/irq/$irq/smp_affinity" 10
+    done
+    for irq in $(awk '/DISPC/{if ($1 ~ /^[0-9]+:$/) {gsub(":","",$1); print $1}}' /proc/interrupts 2>/dev/null); do
+        w "/proc/irq/$irq/smp_affinity" 20
+    done
+    for irq in $(awk '/201d0000|sdhci|mmc0/{if ($1 ~ /^[0-9]+:$/) {gsub(":","",$1); print $1}}' /proc/interrupts 2>/dev/null); do
+        w "/proc/irq/$irq/smp_affinity" 04
+    done
+    for irq in $(awk '/cpwcn|sprd_wlan|wcn/{if ($1 ~ /^[0-9]+:$/) {gsub(":","",$1); print $1}}' /proc/interrupts 2>/dev/null); do
+        w "/proc/irq/$irq/smp_affinity" 08
+    done
 
     # 3. Pin reclaim/F2FS threads to little cores 0-3 (0f), elevate touch SPI3 to
     #    SCHED_FIFO 50 on CPU4-5 (30), and rescue audioserver/media.swcodec from bg cpuset.
@@ -954,6 +1076,16 @@ cmd_boot_tune() {
 
     # 6. Prefer TEO CPUIdle governor on Linux 5.15+ (no-op if unavailable)
     w /sys/devices/system/cpu/cpuidle/current_governor teo
+
+    # 7. RAM-tier VM cushion safety net (3GB vs 4GB+ LPDDR4X)
+    ram_tier=$(get_ram_tier)
+    if [ "$ram_tier" = "3gb" ]; then
+        w /proc/sys/vm/extra_free_kbytes 8192
+        w /proc/sys/vm/watermark_scale_factor 30
+    else
+        w /proc/sys/vm/extra_free_kbytes 12288
+        w /proc/sys/vm/watermark_scale_factor 35
+    fi
 }
 
 case "${1:-}" in

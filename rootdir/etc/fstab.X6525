@@ -8,8 +8,9 @@
 # first-copy priority over the proprietary dump copy) so second-stage init uses
 # the same mount table and nofail flags.
 #
-# AVB note: `avb=` and `avb_keys=` match Kyros70/stock first-stage fstab so
-# existing stock/Treble GSI dm-verity systems can mount cleanly. When top-level
+# AVB note: `avb=` matches BoardConfig.mk (`vbmeta_system` for system/system_ext/
+# product; `vbmeta_vendor` for vendor/odm/vendor_dlkm) and `avb_keys=` matches
+# GSI keys so stock/Treble GSI dm-verity systems can mount cleanly. When top-level
 # `vbmeta` is flashed with `--flags 3`, `first_stage_mount` skips hashtree setup
 # automatically even with these flags present.
 
@@ -22,12 +23,12 @@ system_ext   /system_ext   erofs  ro                     wait,avb=vbmeta_system,
 system_ext   /system_ext   ext4   ro,barrier=1           wait,avb=vbmeta_system,logical,first_stage_mount,slotselect
 vendor       /vendor       erofs  ro                     wait,avb=vbmeta_vendor,logical,first_stage_mount,slotselect
 vendor       /vendor       ext4   ro,barrier=1           wait,avb=vbmeta_vendor,logical,first_stage_mount,slotselect
-odm          /odm          erofs  ro                     wait,avb=vbmeta_odm,logical,first_stage_mount,slotselect
-odm          /odm          ext4   ro,barrier=1           wait,avb=vbmeta_odm,logical,first_stage_mount,slotselect
-product      /product      erofs  ro                     wait,avb=vbmeta_product,logical,first_stage_mount,slotselect
-product      /product      ext4   ro,barrier=1           wait,avb=vbmeta_product,logical,first_stage_mount,slotselect
-vendor_dlkm  /vendor_dlkm  erofs  ro                     wait,avb=vbmeta_system_ext,logical,first_stage_mount,slotselect
-vendor_dlkm  /vendor_dlkm  ext4   ro,barrier=1           wait,avb=vbmeta_system_ext,logical,first_stage_mount,slotselect
+odm          /odm          erofs  ro                     wait,avb=vbmeta_vendor,logical,first_stage_mount,slotselect
+odm          /odm          ext4   ro,barrier=1           wait,avb=vbmeta_vendor,logical,first_stage_mount,slotselect
+product      /product      erofs  ro                     wait,avb=vbmeta_system,logical,first_stage_mount,slotselect
+product      /product      ext4   ro,barrier=1           wait,avb=vbmeta_system,logical,first_stage_mount,slotselect
+vendor_dlkm  /vendor_dlkm  erofs  ro                     wait,avb=vbmeta_vendor,logical,first_stage_mount,slotselect
+vendor_dlkm  /vendor_dlkm  ext4   ro,barrier=1           wait,avb=vbmeta_vendor,logical,first_stage_mount,slotselect
 
 # ---------------------------------------------------------------------------
 # Metadata (FBE keys + virtual A/B snapshots)

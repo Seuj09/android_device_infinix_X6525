@@ -35,13 +35,6 @@
         "Controller": "freezer",
         "Path": ".",
         "Optional": true
-      },
-      {
-        "Controller": "memory",
-        "Path": ".",
-        "NeedsActivation": true,
-        "MaxActivationDepth": 3,
-        "Optional": true
       }
     ]
   }

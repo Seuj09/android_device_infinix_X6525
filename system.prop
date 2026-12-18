@@ -16,7 +16,8 @@
 # false unless you are porting the Go configuration properly.
 ro.config.low_ram=false
 
-# This kernel (Linux 5.4) has no per-app memcg accounting; stock disables it.
+# Keep per-app memcg disabled on Linux 5.15.178 to preserve kernel slab RAM on
+# 3 GB and 4 GB LPDDR4X variants (matches stock parity).
 ro.config.per_app_memcg=false
 
 # Stock enables background blur; the T606 GPU handles it on Android 13, keep

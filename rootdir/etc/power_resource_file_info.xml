@@ -3,10 +3,13 @@
  * SPDX-FileCopyrightText: The LineageOS Project
  * SPDX-License-Identifier: Apache-2.0
  *
- * PulseCore v1.0.0 synced Unisoc AIDL v3 PowerHAL resource definitions
- * for Infinix Smart 8 (X6525 / ums9230).
+ * PulseCore-DT v2.1.0 synced Unisoc AIDL v3 PowerHAL resource definitions
+ * for Infinix Smart 8 (X6525 / ums9230 / Linux 5.15).
  * Adds conf_game (top-app latency_sensitive + uclamp.min=40 + shares=8192)
  * and boosts conf_launch (uclamp.min=65 + latency_sensitive=1 + shares=10240).
+ * NOTE: Keep all 27 stock <file> entries intact to match vendor
+ * power_resource_id_define.txt (altering count causes post-bootanim bootloop);
+ * Linux 5.4 sprd_isolation nodes are simply left unreferenced in power_scene_config.xml.
 -->
 <resources>
     <file path="/sys/devices/system/cpu/cpufreq/policy0" file="scaling_min_freq" name="cluster0_freq_min">

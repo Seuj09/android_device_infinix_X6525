@@ -25,8 +25,8 @@ WITH_BCR := true
 TARGET_BOOT_ANIMATION_RES := 720
 TARGET_FACE_UNLOCK_SUPPORTED := true
 TARGET_ENABLE_BLUR := true
-# Keep full KawaseDualFilterV2 blur aligned with persist.sys.pulsecore.blur_mode=full
-# now that PulseRender (skiavkthreaded + GPU comp + RenderEngine VIP) handles it smoothly.
+# Default daily blur is lightweight darkmoon (persist.sys.pulsecore.blur_mode=darkmoon);
+# keep TARGET_LOW_END_BLUR := false so full KawaseDualFilterV2 blur stays 1-command toggleable.
 TARGET_LOW_END_BLUR := false
 TARGET_SUPPORTED_REFRESH_RATES := 60,90
 USE_REALITY_ENGINE := true

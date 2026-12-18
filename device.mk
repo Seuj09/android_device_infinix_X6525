@@ -119,25 +119,29 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/prebuilts/avb/s-gsi.avbpubkey:$(TARGET_COPY_OUT_RECOVERY)/root/avb/s-gsi.avbpubkey \
     $(LOCAL_PATH)/prebuilts/avb/q-gsi.avbpubkey:$(TARGET_COPY_OUT_RECOVERY)/root/first_stage_ramdisk/avb/q-gsi.avbpubkey \
     $(LOCAL_PATH)/prebuilts/avb/r-gsi.avbpubkey:$(TARGET_COPY_OUT_RECOVERY)/root/first_stage_ramdisk/avb/r-gsi.avbpubkey \
-    $(LOCAL_PATH)/prebuilts/avb/s-gsi.avbpubkey:$(TARGET_COPY_OUT_RECOVERY)/root/first_stage_ramdisk/avb/s-gsi.avbpubkey \
-    $(LOCAL_PATH)/prebuilts/recovery_modules/omnivision_tcm-modules.ko:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/lib/modules/omnivision_tcm-modules.ko \
-    $(LOCAL_PATH)/prebuilts/recovery_modules/gpio.ko:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/lib/modules/gpio.ko \
-    $(LOCAL_PATH)/prebuilts/firmware/hdl_firmware_00.img:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/lib/firmware/hdl_firmware_00.img \
-    $(LOCAL_PATH)/prebuilts/firmware/hdl_firmware_01.img:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/lib/firmware/hdl_firmware_01.img \
-    $(LOCAL_PATH)/prebuilts/firmware/focaltech_ts_fw.bin:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/lib/firmware/focaltech_ts_fw.bin \
-    $(LOCAL_PATH)/prebuilts/firmware/novatek_ts_fw.bin:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/lib/firmware/novatek_ts_fw.bin \
-    $(LOCAL_PATH)/prebuilts/firmware/hdl_firmware_00.img:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/vendor/firmware/hdl_firmware_00.img \
-    $(LOCAL_PATH)/prebuilts/firmware/hdl_firmware_01.img:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/vendor/firmware/hdl_firmware_01.img \
-    $(LOCAL_PATH)/prebuilts/firmware/focaltech_ts_fw.bin:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/vendor/firmware/focaltech_ts_fw.bin \
-    $(LOCAL_PATH)/prebuilts/firmware/novatek_ts_fw.bin:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/vendor/firmware/novatek_ts_fw.bin \
-    $(LOCAL_PATH)/prebuilts/firmware/hdl_firmware_00.img:$(TARGET_COPY_OUT_RECOVERY)/root/lib/firmware/hdl_firmware_00.img \
-    $(LOCAL_PATH)/prebuilts/firmware/hdl_firmware_01.img:$(TARGET_COPY_OUT_RECOVERY)/root/lib/firmware/hdl_firmware_01.img \
-    $(LOCAL_PATH)/prebuilts/firmware/focaltech_ts_fw.bin:$(TARGET_COPY_OUT_RECOVERY)/root/lib/firmware/focaltech_ts_fw.bin \
-    $(LOCAL_PATH)/prebuilts/firmware/novatek_ts_fw.bin:$(TARGET_COPY_OUT_RECOVERY)/root/lib/firmware/novatek_ts_fw.bin \
-    $(LOCAL_PATH)/prebuilts/firmware/hdl_firmware_00.img:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/firmware/hdl_firmware_00.img \
-    $(LOCAL_PATH)/prebuilts/firmware/hdl_firmware_01.img:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/firmware/hdl_firmware_01.img \
-    $(LOCAL_PATH)/prebuilts/firmware/focaltech_ts_fw.bin:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/firmware/focaltech_ts_fw.bin \
-    $(LOCAL_PATH)/prebuilts/firmware/novatek_ts_fw.bin:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/firmware/novatek_ts_fw.bin
+    $(LOCAL_PATH)/prebuilts/avb/s-gsi.avbpubkey:$(TARGET_COPY_OUT_RECOVERY)/root/first_stage_ramdisk/avb/s-gsi.avbpubkey
+
+# Optional gitignored recovery touch module (populate per prebuilts/README.md).
+# gpio.ko is intentionally omitted (sprd autotest driver with missing core.ko dep).
+ifneq ($(wildcard $(LOCAL_PATH)/prebuilts/recovery_modules/omnivision_tcm-modules.ko),)
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/prebuilts/recovery_modules/omnivision_tcm-modules.ko:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/lib/modules/omnivision_tcm-modules.ko
+else
+$(warning X6525: missing $(LOCAL_PATH)/prebuilts/recovery_modules/omnivision_tcm-modules.ko; recovery touch may not work (see prebuilts/README.md))
+endif
+
+# Optional gitignored touch/panel firmware for vendor_ramdisk & recovery
+# (populate per prebuilts/README.md).
+$(foreach fw,hdl_firmware_00.img hdl_firmware_01.img focaltech_ts_fw.bin novatek_ts_fw.bin,\
+    $(if $(wildcard $(LOCAL_PATH)/prebuilts/firmware/$(fw)),,\
+        $(warning X6525: missing $(LOCAL_PATH)/prebuilts/firmware/$(fw); touch firmware omitted from vendor_ramdisk/recovery (see prebuilts/README.md))))
+PRODUCT_COPY_FILES += \
+    $(foreach fw,hdl_firmware_00.img hdl_firmware_01.img focaltech_ts_fw.bin novatek_ts_fw.bin,\
+        $(if $(wildcard $(LOCAL_PATH)/prebuilts/firmware/$(fw)),\
+            $(LOCAL_PATH)/prebuilts/firmware/$(fw):$(TARGET_COPY_OUT_VENDOR_RAMDISK)/lib/firmware/$(fw) \
+            $(LOCAL_PATH)/prebuilts/firmware/$(fw):$(TARGET_COPY_OUT_VENDOR_RAMDISK)/vendor/firmware/$(fw) \
+            $(LOCAL_PATH)/prebuilts/firmware/$(fw):$(TARGET_COPY_OUT_RECOVERY)/root/lib/firmware/$(fw) \
+            $(LOCAL_PATH)/prebuilts/firmware/$(fw):$(TARGET_COPY_OUT_RECOVERY)/root/vendor/firmware/$(fw)))
 
 # Linux 5.15.178 GKI vendor_dlkm modules & CI-verified depmod/insmod metadata
 PRODUCT_COPY_FILES += \

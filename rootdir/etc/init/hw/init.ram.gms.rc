@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: The LineageOS Project
 # SPDX-License-Identifier: Apache-2.0
 #
-# Clean LunarisOS x PulseCore ("Smoother Than Ever" v2.0) ZRAM & VM init for X6525 (4 GB LPDDR4X).
+# Clean LunarisOS x PulseCore ("Smoother Than Ever" v2.1) ZRAM & VM init for X6525 (3 GB & 4 GB+ LPDDR4X).
 # Replaces stock Android 13 Go/XOS init.ram.gms.rc:
 # - Disables out-of-tree zram_dedup (use_dedup=0: eliminates jhash + RB-tree spinlocks +
 #   decompress-on-write memcmp stalls & ~25MB slab overhead while keeping lockless ZRAM_SAME).
@@ -12,12 +12,16 @@
 
 on property:ro.boot.ddrsize=3072M
     setprop ro.vendor.ramconfig 12
+    setprop ro.vendor.pulsecore.ram_tier 3gb
 on property:ro.boot.ddrsize=4096M
     setprop ro.vendor.ramconfig 12
+    setprop ro.vendor.pulsecore.ram_tier 4gb
 on property:ro.boot.ddrsize=6144M
     setprop ro.vendor.ramconfig 12
+    setprop ro.vendor.pulsecore.ram_tier 4gb
 on property:ro.boot.ddrsize=8192M
     setprop ro.vendor.ramconfig 12
+    setprop ro.vendor.pulsecore.ram_tier 4gb
 
 on property:sys.boot_completed=1
     write /proc/sys/vm/page-cluster 0

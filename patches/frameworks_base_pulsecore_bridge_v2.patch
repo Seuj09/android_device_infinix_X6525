@@ -1,13 +1,13 @@
 From fcc77bf6539a95b86afaa2dd480b09f86c2f5d47 Mon Sep 17 00:00:00 2001
 From: Jeus Dugay <duhayjeus09@gmail.com>
 Date: Sun, 29 Nov 2026 23:45:22 +0000
-Subject: [PATCH] PulseCoreBridge v2: sync PulseCore v1.0.0 (Ultra,
- Mode.GAME/GAME_LOADING, GameSpace bypass)
+Subject: [PATCH] PulseCoreBridge v2.1: sync PulseCore 5.15 (HW bypass,
+ Mode.LAUNCH/EXPENSIVE_RENDERING, Mode.GAME/GAME_LOADING, Ultra)
 
 ---
  .../server/power/PowerManagerService.java     |   1 +
- .../android/server/power/PulseCoreBridge.java | 152 +++++++++++++-----
- 2 files changed, 116 insertions(+), 37 deletions(-)
+ .../android/server/power/PulseCoreBridge.java | 211 ++++++++++++++----
+ 2 files changed, 175 insertions(+), 37 deletions(-)
 
 diff --git a/services/core/java/com/android/server/power/PowerManagerService.java b/services/core/java/com/android/server/power/PowerManagerService.java
 index 14a3809f485e..e9c6b9261387 100644
@@ -33,12 +33,12 @@ index 79a4700e2621..1e366c448bc6 100644
  import android.os.BatteryManager;
  import android.os.Handler;
  import android.os.PowerManager;
-@@ -38,23 +39,36 @@ import java.io.IOException;
+@@ -38,23 +39,41 @@ import java.io.IOException;
  import java.nio.charset.StandardCharsets;
  
  /**
 - * Closed-loop ROM-to-PulseCore kernel profile bridge.
-+ * Closed-loop ROM-to-PulseCore v1.0.0 ("Exceed All Limits") kernel bridge.
++ * Closed-loop ROM-to-PulseCore v2.1 ("Exceed Stock") kernel bridge.
   *
 - * Automatically coordinates Android Battery Saver, GameSpace sessions, and
 - * screen-off unplugged standby with /sys/kernel/pulsecore/profile while
@@ -46,10 +46,12 @@ index 79a4700e2621..1e366c448bc6 100644
 - * and runtime opt-out (persist.sys.pulsecore.auto_profile=false).
 + * Coordinates:
 + *  - Android Battery Saver -> "battery"
-+ *  - Official Android GameManagerService Mode.GAME_LOADING -> "ultra"
++ *  - Mode.GAME_LOADING / Mode.LAUNCH -> "ultra" (configurable)
 + *  - GameSpace / Mode.GAME + Performance Mode -> "ultra" (configurable)
 + *  - GameSpace / Mode.GAME standard -> "gaming"
-+ *  - GameSpace "Bypass charging" toggle -> /sys/kernel/pulsecore/thermflow/bypass
++ *  - Mode.EXPENSIVE_RENDERING -> framepulse/render_sprint=1 + >= "gaming"
++ *  - GameSpace "Bypass charging" toggle -> /sys/kernel/pulsecore/bypass_charging
++ *    (mirrored to /sys/kernel/pulsecore/thermflow/bypass)
 + *  - Lunaris Performance Mode (persist.sys.power_mode_perf=1) -> "ultra"
 + *  - Screen-off unplugged standby -> "battery" (plugged in preserves base profile)
 + *  - Normal interactive -> persist.sys.pulsecore.profile (default "smooth")
@@ -60,7 +62,10 @@ index 79a4700e2621..1e366c448bc6 100644
  final class PulseCoreBridge {
      private static final String TAG = "PulseCoreBridge";
      private static final String PROFILE_NODE = "/sys/kernel/pulsecore/profile";
-+    private static final String BYPASS_NODE = "/sys/kernel/pulsecore/thermflow/bypass";
++    private static final String BYPASS_HW_NODE = "/sys/kernel/pulsecore/bypass_charging";
++    private static final String BYPASS_TF_NODE = "/sys/kernel/pulsecore/thermflow/bypass";
++    private static final String RENDER_SPRINT_NODE =
++            "/sys/kernel/pulsecore/framepulse/render_sprint";
      private static final String PROP_BRIDGE = "ro.pulsecore.bridge";
      private static final String PROP_AUTO = "persist.sys.pulsecore.auto_profile";
      private static final String PROP_BASE_PROFILE = "persist.sys.pulsecore.profile";
@@ -76,28 +81,34 @@ index 79a4700e2621..1e366c448bc6 100644
  
      private final Context mContext;
      private final Handler mHandler;
-@@ -64,6 +78,11 @@ final class PulseCoreBridge {
+@@ -64,6 +83,14 @@ final class PulseCoreBridge {
      private boolean mPluggedIn = false;
      private boolean mPowerSave = false;
      private boolean mGamingActive = false;
 +    private boolean mPowerModeGame = false;
 +    private boolean mGameLoading = false;
++    private boolean mLaunching = false;
++    private boolean mExpensiveRendering = false;
 +    private boolean mPerfMode = false;
 +    private boolean mBypassChargePref = false;
 +    private boolean mBypassDriven = false;
++    private boolean mRenderSprintDriven = false;
      private String mLastApplied = null;
  
      static void start(Context context) {
-@@ -82,6 +101,28 @@ final class PulseCoreBridge {
+@@ -82,6 +109,42 @@ final class PulseCoreBridge {
          }
      }
  
 +    /**
 +     * Called directly from PowerManagerService.setPowerModeInternal() for
-+     * sub-millisecond Game Mode & Game Loading Intervention coordination.
++     * sub-millisecond Game, Launch, and Expensive Rendering coordination.
 +     */
 +    static void onPowerModeChanged(int mode, boolean enabled) {
-+        if (mode != Mode.GAME && mode != Mode.GAME_LOADING) {
++        if (mode != Mode.GAME
++                && mode != Mode.GAME_LOADING
++                && mode != Mode.LAUNCH
++                && mode != Mode.EXPENSIVE_RENDERING) {
 +            return;
 +        }
 +        final PulseCoreBridge inst = sInstance;
@@ -105,10 +116,21 @@ index 79a4700e2621..1e366c448bc6 100644
 +            return;
 +        }
 +        inst.mHandler.post(() -> {
-+            if (mode == Mode.GAME) {
-+                inst.mPowerModeGame = enabled;
-+            } else if (mode == Mode.GAME_LOADING) {
-+                inst.mGameLoading = enabled;
++            switch (mode) {
++                case Mode.GAME:
++                    inst.mPowerModeGame = enabled;
++                    break;
++                case Mode.GAME_LOADING:
++                    inst.mGameLoading = enabled;
++                    break;
++                case Mode.LAUNCH:
++                    inst.mLaunching = enabled;
++                    break;
++                case Mode.EXPENSIVE_RENDERING:
++                    inst.mExpensiveRendering = enabled;
++                    break;
++                default:
++                    return;
 +            }
 +            inst.syncStateLocked();
 +        });
@@ -117,7 +139,7 @@ index 79a4700e2621..1e366c448bc6 100644
      private PulseCoreBridge(Context context) {
          mContext = context;
          mHandler = BackgroundThread.getHandler();
-@@ -94,7 +135,7 @@ final class PulseCoreBridge {
+@@ -94,7 +157,7 @@ final class PulseCoreBridge {
                  mScreenOn = mPowerManager.isInteractive();
                  mPowerSave = mPowerManager.isPowerSaveMode();
              }
@@ -126,7 +148,7 @@ index 79a4700e2621..1e366c448bc6 100644
  
              final IntentFilter filter = new IntentFilter();
              filter.addAction(Intent.ACTION_SCREEN_ON);
-@@ -125,7 +166,7 @@ final class PulseCoreBridge {
+@@ -125,7 +188,7 @@ final class PulseCoreBridge {
                          default:
                              return;
                      }
@@ -135,7 +157,7 @@ index 79a4700e2621..1e366c448bc6 100644
                  }
              }, filter, null, mHandler);
  
-@@ -134,55 +175,92 @@ final class PulseCoreBridge {
+@@ -134,55 +197,106 @@ final class PulseCoreBridge {
              }
  
              final ContentResolver resolver = mContext.getContentResolver();
@@ -169,7 +191,7 @@ index 79a4700e2621..1e366c448bc6 100644
 +                    false, observer, UserHandle.USER_ALL);
 +
 +            syncStateLocked();
-+            Slog.i(TAG, "Started v2 (base=" + getBaseProfile()
++            Slog.i(TAG, "Started v2.1 (base=" + getBaseProfile()
 +                    + ", gamePerf=" + getGamePerfProfile() + ")");
          });
      }
@@ -226,12 +248,23 @@ index 79a4700e2621..1e366c448bc6 100644
          }
 +        final boolean inGame = mScreenOn && (mGamingActive || mPowerModeGame);
 +
-+        // Sync GameSpace "Bypass charging" toggle directly to PulseCore ThermFlow HW bypass.
++        // Sync GameSpace "Bypass charging" toggle to 5.15 HW bypass + ThermFlow mirror.
 +        final boolean wantBypass = inGame && mBypassChargePref;
 +        if (wantBypass != mBypassDriven) {
-+            if (writeNode(BYPASS_NODE, wantBypass ? "1" : "0")) {
++            if (writeBypassNodes(wantBypass ? "1" : "0")) {
 +                mBypassDriven = wantBypass;
 +            }
++        }
++
++        // Guarantee FramePulse render_sprint is armed while Mode.EXPENSIVE_RENDERING is active.
++        final boolean wantRenderSprint = mScreenOn && !mPowerSave && mExpensiveRendering;
++        if (wantRenderSprint && !mRenderSprintDriven) {
++            if (new File(RENDER_SPRINT_NODE).exists()
++                    && writeNode(RENDER_SPRINT_NODE, "1")) {
++                mRenderSprintDriven = true;
++            }
++        } else if (!wantRenderSprint) {
++            mRenderSprintDriven = false;
 +        }
 +
          final String target;
@@ -239,12 +272,15 @@ index 79a4700e2621..1e366c448bc6 100644
              target = "battery";
 -        } else if (mScreenOn && mGamingActive) {
 -            target = "gaming";
-+        } else if (mScreenOn && mGameLoading) {
++        } else if (mScreenOn && (mGameLoading || mLaunching)) {
 +            target = getGamePerfProfile();
 +        } else if (inGame) {
 +            target = mPerfMode ? getGamePerfProfile() : "gaming";
 +        } else if (mScreenOn && mPerfMode) {
 +            target = getGamePerfProfile();
++        } else if (mScreenOn && mExpensiveRendering) {
++            final String base = getBaseProfile();
++            target = "ultra".equals(base) ? "ultra" : "gaming";
          } else if (!mScreenOn && !mPluggedIn) {
              // Unplugged screen-off standby: drop to battery profile.
 -            // While plugged in + screen off, keep base profile so 80% cap isn't forced.
@@ -252,7 +288,7 @@ index 79a4700e2621..1e366c448bc6 100644
              target = "battery";
          } else {
              target = getBaseProfile();
-@@ -191,17 +269,17 @@ final class PulseCoreBridge {
+@@ -191,17 +305,40 @@ final class PulseCoreBridge {
          if (target.equals(mLastApplied)) {
              return;
          }
@@ -265,6 +301,29 @@ index 79a4700e2621..1e366c448bc6 100644
 -    private static boolean writeProfile(String profile) {
 -        try (FileOutputStream fos = new FileOutputStream(PROFILE_NODE)) {
 -            fos.write((profile + "\n").getBytes(StandardCharsets.UTF_8));
++    private static boolean writeBypassNodes(String value) {
++        final boolean hwExists = new File(BYPASS_HW_NODE).exists();
++        final boolean tfExists = new File(BYPASS_TF_NODE).exists();
++        boolean hwOk = false;
++        boolean tfOk = false;
++        if ("0".equals(value)) {
++            if (tfExists) {
++                tfOk = writeNode(BYPASS_TF_NODE, value);
++            }
++            if (hwExists) {
++                hwOk = writeNode(BYPASS_HW_NODE, value);
++            }
++        } else {
++            if (hwExists) {
++                hwOk = writeNode(BYPASS_HW_NODE, value);
++            }
++            if (tfExists) {
++                tfOk = writeNode(BYPASS_TF_NODE, value);
++            }
++        }
++        return hwOk || tfOk;
++    }
++
 +    private static boolean writeNode(String path, String value) {
 +        try (FileOutputStream fos = new FileOutputStream(path)) {
 +            fos.write((value + "\n").getBytes(StandardCharsets.UTF_8));

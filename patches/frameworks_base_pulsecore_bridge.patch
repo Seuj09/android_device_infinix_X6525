@@ -61,7 +61,7 @@ new file mode 100644
 index 000000000000..1e366c448bc6
 --- /dev/null
 +++ b/services/core/java/com/android/server/power/PulseCoreBridge.java
-@@ -0,0 +1,286 @@
+@@ -0,0 +1,345 @@
 +/*
 + * Copyright (C) 2026 The Lunaris-AOSP Project
 + *
@@ -103,14 +103,16 @@ index 000000000000..1e366c448bc6
 +import java.nio.charset.StandardCharsets;
 +
 +/**
-+ * Closed-loop ROM-to-PulseCore v1.0.0 ("Exceed All Limits") kernel bridge.
++ * Closed-loop ROM-to-PulseCore v2.1 ("Exceed Stock") kernel bridge.
 + *
 + * Coordinates:
 + *  - Android Battery Saver -> "battery"
-+ *  - Official Android GameManagerService Mode.GAME_LOADING -> "ultra"
++ *  - Mode.GAME_LOADING / Mode.LAUNCH -> "ultra" (configurable)
 + *  - GameSpace / Mode.GAME + Performance Mode -> "ultra" (configurable)
 + *  - GameSpace / Mode.GAME standard -> "gaming"
-+ *  - GameSpace "Bypass charging" toggle -> /sys/kernel/pulsecore/thermflow/bypass
++ *  - Mode.EXPENSIVE_RENDERING -> framepulse/render_sprint=1 + >= "gaming"
++ *  - GameSpace "Bypass charging" toggle -> /sys/kernel/pulsecore/bypass_charging
++ *    (mirrored to /sys/kernel/pulsecore/thermflow/bypass)
 + *  - Lunaris Performance Mode (persist.sys.power_mode_perf=1) -> "ultra"
 + *  - Screen-off unplugged standby -> "battery" (plugged in preserves base profile)
 + *  - Normal interactive -> persist.sys.pulsecore.profile (default "smooth")
@@ -121,7 +123,10 @@ index 000000000000..1e366c448bc6
 +final class PulseCoreBridge {
 +    private static final String TAG = "PulseCoreBridge";
 +    private static final String PROFILE_NODE = "/sys/kernel/pulsecore/profile";
-+    private static final String BYPASS_NODE = "/sys/kernel/pulsecore/thermflow/bypass";
++    private static final String BYPASS_HW_NODE = "/sys/kernel/pulsecore/bypass_charging";
++    private static final String BYPASS_TF_NODE = "/sys/kernel/pulsecore/thermflow/bypass";
++    private static final String RENDER_SPRINT_NODE =
++            "/sys/kernel/pulsecore/framepulse/render_sprint";
 +    private static final String PROP_BRIDGE = "ro.pulsecore.bridge";
 +    private static final String PROP_AUTO = "persist.sys.pulsecore.auto_profile";
 +    private static final String PROP_BASE_PROFILE = "persist.sys.pulsecore.profile";
@@ -144,9 +149,12 @@ index 000000000000..1e366c448bc6
 +    private boolean mGamingActive = false;
 +    private boolean mPowerModeGame = false;
 +    private boolean mGameLoading = false;
++    private boolean mLaunching = false;
++    private boolean mExpensiveRendering = false;
 +    private boolean mPerfMode = false;
 +    private boolean mBypassChargePref = false;
 +    private boolean mBypassDriven = false;
++    private boolean mRenderSprintDriven = false;
 +    private String mLastApplied = null;
 +
 +    static void start(Context context) {
@@ -167,10 +175,13 @@ index 000000000000..1e366c448bc6
 +
 +    /**
 +     * Called directly from PowerManagerService.setPowerModeInternal() for
-+     * sub-millisecond Game Mode & Game Loading Intervention coordination.
++     * sub-millisecond Game, Launch, and Expensive Rendering coordination.
 +     */
 +    static void onPowerModeChanged(int mode, boolean enabled) {
-+        if (mode != Mode.GAME && mode != Mode.GAME_LOADING) {
++        if (mode != Mode.GAME
++                && mode != Mode.GAME_LOADING
++                && mode != Mode.LAUNCH
++                && mode != Mode.EXPENSIVE_RENDERING) {
 +            return;
 +        }
 +        final PulseCoreBridge inst = sInstance;
@@ -178,10 +189,21 @@ index 000000000000..1e366c448bc6
 +            return;
 +        }
 +        inst.mHandler.post(() -> {
-+            if (mode == Mode.GAME) {
-+                inst.mPowerModeGame = enabled;
-+            } else if (mode == Mode.GAME_LOADING) {
-+                inst.mGameLoading = enabled;
++            switch (mode) {
++                case Mode.GAME:
++                    inst.mPowerModeGame = enabled;
++                    break;
++                case Mode.GAME_LOADING:
++                    inst.mGameLoading = enabled;
++                    break;
++                case Mode.LAUNCH:
++                    inst.mLaunching = enabled;
++                    break;
++                case Mode.EXPENSIVE_RENDERING:
++                    inst.mExpensiveRendering = enabled;
++                    break;
++                default:
++                    return;
 +            }
 +            inst.syncStateLocked();
 +        });
@@ -257,7 +279,7 @@ index 000000000000..1e366c448bc6
 +                    false, observer, UserHandle.USER_ALL);
 +
 +            syncStateLocked();
-+            Slog.i(TAG, "Started v2 (base=" + getBaseProfile()
++            Slog.i(TAG, "Started v2.1 (base=" + getBaseProfile()
 +                    + ", gamePerf=" + getGamePerfProfile() + ")");
 +        });
 +    }
@@ -305,23 +327,37 @@ index 000000000000..1e366c448bc6
 +        }
 +        final boolean inGame = mScreenOn && (mGamingActive || mPowerModeGame);
 +
-+        // Sync GameSpace "Bypass charging" toggle directly to PulseCore ThermFlow HW bypass.
++        // Sync GameSpace "Bypass charging" toggle to 5.15 HW bypass + ThermFlow mirror.
 +        final boolean wantBypass = inGame && mBypassChargePref;
 +        if (wantBypass != mBypassDriven) {
-+            if (writeNode(BYPASS_NODE, wantBypass ? "1" : "0")) {
++            if (writeBypassNodes(wantBypass ? "1" : "0")) {
 +                mBypassDriven = wantBypass;
 +            }
++        }
++
++        // Guarantee FramePulse render_sprint is armed while Mode.EXPENSIVE_RENDERING is active.
++        final boolean wantRenderSprint = mScreenOn && !mPowerSave && mExpensiveRendering;
++        if (wantRenderSprint && !mRenderSprintDriven) {
++            if (new File(RENDER_SPRINT_NODE).exists()
++                    && writeNode(RENDER_SPRINT_NODE, "1")) {
++                mRenderSprintDriven = true;
++            }
++        } else if (!wantRenderSprint) {
++            mRenderSprintDriven = false;
 +        }
 +
 +        final String target;
 +        if (mPowerSave) {
 +            target = "battery";
-+        } else if (mScreenOn && mGameLoading) {
++        } else if (mScreenOn && (mGameLoading || mLaunching)) {
 +            target = getGamePerfProfile();
 +        } else if (inGame) {
 +            target = mPerfMode ? getGamePerfProfile() : "gaming";
 +        } else if (mScreenOn && mPerfMode) {
 +            target = getGamePerfProfile();
++        } else if (mScreenOn && mExpensiveRendering) {
++            final String base = getBaseProfile();
++            target = "ultra".equals(base) ? "ultra" : "gaming";
 +        } else if (!mScreenOn && !mPluggedIn) {
 +            // Unplugged screen-off standby: drop to battery profile.
 +            // While plugged in + screen off, keep base profile so overnight charging reaches 100%.
@@ -336,6 +372,29 @@ index 000000000000..1e366c448bc6
 +        if (writeNode(PROFILE_NODE, target)) {
 +            mLastApplied = target;
 +        }
++    }
++
++    private static boolean writeBypassNodes(String value) {
++        final boolean hwExists = new File(BYPASS_HW_NODE).exists();
++        final boolean tfExists = new File(BYPASS_TF_NODE).exists();
++        boolean hwOk = false;
++        boolean tfOk = false;
++        if ("0".equals(value)) {
++            if (tfExists) {
++                tfOk = writeNode(BYPASS_TF_NODE, value);
++            }
++            if (hwExists) {
++                hwOk = writeNode(BYPASS_HW_NODE, value);
++            }
++        } else {
++            if (hwExists) {
++                hwOk = writeNode(BYPASS_HW_NODE, value);
++            }
++            if (tfExists) {
++                tfOk = writeNode(BYPASS_TF_NODE, value);
++            }
++        }
++        return hwOk || tfOk;
 +    }
 +
 +    private static boolean writeNode(String path, String value) {
