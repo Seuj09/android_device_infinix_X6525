@@ -11,12 +11,14 @@ on:
           - "true"
           - "false"
       build_type:
-        description: "Android build variant"
+        description: "Android build variant (userdebug only until enforcing sepolicy is authored)"
         type: choice
         default: "userdebug"
         options:
+          # Do not expose "user" until full enforcing sepolicy is authored:
+          # user builds compile ALLOW_PERMISSIVE_SELINUX=0, causing init to
+          # force enforcing mode and bootloop on missing vendor sepolicy.
           - "userdebug"
-          - "user"
       kernel_source:
         description: "5.15.178 kernel/module prebuilts source"
         type: choice
@@ -265,9 +267,14 @@ jobs:
               ("power.stats-default.xml", "android.hardware.power.stats"),
           ]
 
+          dropped_hals = {"android.hardware.media.omx"}
           buckets = {fname: [] for fname, _ in mapping}
+          unmatched = []
           for hal in extra_hals:
               hname = (hal.findtext("name") or "").strip()
+              if hname in dropped_hals:
+                  print(f"Note: intentionally skipping removed V2 HAL {hname}")
+                  continue
               matched = False
               for fname, prefix in mapping:
                   if hname == prefix or hname.startswith(prefix + "."):
@@ -275,8 +282,14 @@ jobs:
                       matched = True
                       break
               if not matched:
-                  print(f"Note: keeping extra HAL {hname} in power.stats-default.xml")
-                  buckets["power.stats-default.xml"].append(hal)
+                  unmatched.append(hname)
+                  print(
+                      f"WARNING: unmatched V2 HAL {hname} (not mapped to any fragment; refusing to dump into power.stats-default.xml)",
+                      file=sys.stderr,
+                  )
+
+          if unmatched:
+              print(f"WARNING: {len(unmatched)} unmatched V2 HAL(s) skipped: {', '.join(unmatched)}", file=sys.stderr)
 
           for fname, _ in mapping:
               out_path = os.path.join(frag_dir, fname)
@@ -359,18 +372,22 @@ jobs:
             cp -f "$K_DTB" "$PB/dtb/dtb.dtb"
             cp -f "$K_DTBO" "$PB/dtbo.img"
 
-            VB_DIR=$(find "$PB_WORK/kci" -type d -name 'vendor_boot' | head -n 1)
-            DLKM_DIR=$(find "$PB_WORK/kci" -type d -name 'vendor_dlkm' | head -n 1)
+            VB_DIR=$(find "$PB_WORK/kci" -type d -path '*/modules/vendor_boot' | head -n 1)
+            DLKM_DIR=$(find "$PB_WORK/kci" -type d -path '*/modules/vendor_dlkm' | head -n 1)
             test -d "$VB_DIR" && test -d "$DLKM_DIR"
 
-            rm -f "$PB/modules"/*.ko "$PB/recovery_modules"/*.ko "$PB/vendor_dlkm"/*.ko
+            rm -f "$PB/modules"/*.ko "$PB/recovery_modules"/*.ko "$PB/vendor_dlkm"/*
             cp -f "$VB_DIR"/*.ko "$PB/modules/"
             cp -f "$VB_DIR/omnivision_tcm-modules.ko" "$PB/recovery_modules/omnivision_tcm-modules.ko"
             cp -f "$DLKM_DIR"/* "$PB/vendor_dlkm/"
 
-            # Sync vendor_boot modules.load{,.recovery} if artifact includes them
+            # Sync vendor_boot modules.load and modules.load.recovery separately if artifact includes them
             if [ -f "$VB_DIR/modules.load" ]; then
               cp -f "$VB_DIR/modules.load" "$ROM_DIR/device/infinix/X6525/rootdir/etc/modules.load"
+            fi
+            if [ -f "$VB_DIR/modules.load.recovery" ]; then
+              cp -f "$VB_DIR/modules.load.recovery" "$ROM_DIR/device/infinix/X6525/rootdir/etc/modules.load.recovery"
+            elif [ -f "$VB_DIR/modules.load" ]; then
               cp -f "$VB_DIR/modules.load" "$ROM_DIR/device/infinix/X6525/rootdir/etc/modules.load.recovery"
             fi
           fi
@@ -463,6 +480,14 @@ jobs:
               sys.exit(1)
           print("All BoardConfig.mk / X6525-vendor.mk / Android.bp proprietary references verified present.")
           PYEOF
+
+          # Verify vendor_boot 1:1 parity (prebuilts/modules/*.ko vs rootdir/etc/modules.load)
+          VB_DIFF=$(comm -3 <(sort "$DT/rootdir/etc/modules.load") <(ls "$DT/prebuilts/modules"/*.ko | xargs -n1 basename | sort))
+          if [ -n "$VB_DIFF" ]; then
+            echo "ERROR: vendor_boot modules.load vs prebuilts/modules/*.ko mismatch:" >&2
+            echo "$VB_DIFF" >&2
+            exit 1
+          fi
 
           # Verify vendor_dlkm 1:1 parity
           DLKM_DIFF=$(comm -3 <(sort "$DT/prebuilts/vendor_dlkm/modules.load") <(ls "$DT/prebuilts/vendor_dlkm"/*.ko | xargs -n1 basename | sort))
@@ -559,8 +584,37 @@ jobs:
           test -s "$ZIP_FILE"
           ZIP_BASE=$(basename "$ZIP_FILE")
 
-          # Verify /vendor/lib/modules symlink exists in built vendor tree
-          ls -la "$OUT/vendor/lib/modules" || echo "WARNING: /vendor/lib/modules symlink missing in OUT/vendor!"
+          # Verify /vendor/lib/modules compat symlink exists in built vendor tree
+          if [ ! -L "$OUT/vendor/lib/modules" ]; then
+            echo "ERROR: /vendor/lib/modules symlink missing in $OUT/vendor!" >&2
+            ls -la "$OUT/vendor/lib" >&2 || true
+            exit 1
+          fi
+          ls -la "$OUT/vendor/lib/modules"
+
+          # Verify A16 VNDK libs do not shadow /apex/com.android.vndk.v33/:
+          # - libapexsupport.so in /vendor/lib{,64}/ is a hard error.
+          # - libbase.so is logged as a loud WARNING (Soong currently installs it for
+          #   A16 vendor binaries such as wpa_supplicant; hard-failing would abort upload).
+          VNDK_HARD_SHADOW=()
+          VNDK_WARN_SHADOW=()
+          for dir in "$OUT/vendor/lib" "$OUT/vendor/lib64"; do
+            if [ -e "$dir/libapexsupport.so" ] || [ -L "$dir/libapexsupport.so" ]; then
+              VNDK_HARD_SHADOW+=("$dir/libapexsupport.so")
+            fi
+            if [ -e "$dir/libbase.so" ] || [ -L "$dir/libbase.so" ]; then
+              VNDK_WARN_SHADOW+=("$dir/libbase.so")
+            fi
+          done
+          if [ "${#VNDK_WARN_SHADOW[@]}" -gt 0 ]; then
+            echo "WARNING: A16 libbase.so found in vendor tree (may shadow /apex/com.android.vndk.v33/):" >&2
+            printf '  WARNING: %s\n' "${VNDK_WARN_SHADOW[@]}" >&2
+          fi
+          if [ "${#VNDK_HARD_SHADOW[@]}" -gt 0 ]; then
+            echo "ERROR: A16 VNDK libs found in vendor tree shadowing /apex/com.android.vndk.v33/:" >&2
+            printf '  %s\n' "${VNDK_HARD_SHADOW[@]}" >&2
+            exit 1
+          fi
 
           for img in boot.img dtbo.img vendor_boot.img vendor_dlkm.img; do
             if [ -s "$OUT/$img" ]; then

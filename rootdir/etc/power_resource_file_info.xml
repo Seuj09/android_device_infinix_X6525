@@ -88,7 +88,7 @@
         <attr name="set_func"     value="common_set" />
         <attr name="clear_func"   value="common_clear" />
     </file>
-    <file path="/proc/sys/vm" file="watermark_scale_factor">
+    <file path="/proc/sys/vm" file="watermark_scale_factor" name="vm_watermark_scale_factor">
         <attr name="comp_func"    value="common_comp_ascend_order" />
         <attr name="set_func"     value="common_set" />
         <attr name="clear_func"   value="common_clear" />
@@ -169,6 +169,12 @@
         <inode path="/dev/cpuctl/system-background" file="cpu.uclamp.max" name="system-background_max" />
         <inode path="/dev/cpuctl/camera-daemon" file="cpu.shares" name="camera-daemon_cpu_shares" />
         <conf name="conf_1">
+            <set path="/dev/cpuctl/top-app" file="cpu.uclamp.latency_sensitive" value="1" />
+            <set path="/dev/cpuctl/top-app" file="cpu.uclamp.min" value="20" />
+            <set path="/dev/cpuctl/foreground" file="cpu.uclamp.latency_sensitive" value="1" />
+            <set path="/dev/cpuctl/foreground" file="cpu.uclamp.min" value="10" />
+            <set path="/dev/cpuctl/background" file="cpu.uclamp.max" value="40" />
+            <set path="/dev/cpuctl/system-background" file="cpu.uclamp.max" value="50" />
         </conf>
         <conf name="conf_2">
             <set path="/dev/cpuctl/top-app" file="cpu.uclamp.min" value="30" />

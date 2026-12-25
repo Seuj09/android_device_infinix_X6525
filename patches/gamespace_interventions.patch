@@ -45,7 +45,7 @@ index 2d058dc..55650a6 100644
 -            GameConfig(GameManager.GAME_MODE_PERFORMANCE, .7f, useAngle),
 -            GameConfig(GameManager.GAME_MODE_BATTERY, .8f, useAngle)
 +            GameConfig(GameManager.GAME_MODE_PERFORMANCE, 1.0f, useAngle, fps = 90, loadingBoost = 999999999),
-+            GameConfig(GameManager.GAME_MODE_BATTERY, 0.85f, useAngle, fps = 60, loadingBoost = 0)
++            GameConfig(GameManager.GAME_MODE_BATTERY, 0.85f, useAngle, fps = 60, loadingBoost = -1)
          )
      }
  }

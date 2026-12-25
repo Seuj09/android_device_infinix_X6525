@@ -49,7 +49,6 @@ aaudio.mmap_policy=2
 ro.bluetooth.a2dp_offload.supported=false
 persist.bluetooth.a2dp_offload.aidl_flag=aidl
 persist.bluetooth.a2dp_offload.cap=sbc
-persist.bluetooth.a2dp_offload.switch=true
 ro.bt.bdaddr_path=/data/vendor/bluetooth/btmac.txt
 bluetooth.profile.a2dp.source.enabled=true
 bluetooth.profile.avrcp.target.enabled=true
@@ -213,7 +212,6 @@ persist.vendor.bsservice.enable=1
 persist.vendor.eng.reset=2
 persist.vendor.eng.jeita=1
 persist.sys.log.yloglite=0
-ro.rebootescrow.device=/dev/block/pmem0
 
 # ---- Camera ----------------------------------------------------------------
 ro.camera.enableLazyHal=true
@@ -295,6 +293,5 @@ service.wait_for_bootanim=1
 ro.product.vendor.tran.device.name.default=Infinix SMART 8
 vendor.prop.turbo.cloud=0
 persist.sys.zram_enabled=1
-persist.sys.usb.config=adb
 ro.vndk.version=33
 sys.usb.controller=musb-hdrc.1.auto

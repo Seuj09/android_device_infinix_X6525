@@ -16,10 +16,11 @@ service vendor.face-default /vendor/bin/hw/vendor.sprd.hardware.biometrics.face-
     class hal
     user system
     group system media
+    interface aidl android.hardware.biometrics.face.IFace/default
     disabled
 
 on post-fs-data
-    mkdir /data/vendor/faceid 0744 system system
+    mkdir /data/vendor/faceid 0750 system system
 
-on property:ro.vendor.faceid.support=true
+on post-fs-data && property:ro.vendor.faceid.support=true
     start vendor.face-default

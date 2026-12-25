@@ -107,7 +107,7 @@ dalvik.vm.madvise.odexfile.size=104857600
 dalvik.vm.madvise.artfile.size=4294967295
 
 # ART dex2oat big.LITTLE CPU pinning (keep 2x Cortex-A75 cores 6-7 free for UI & games)
-dalvik.vm.boot-dex2oat-threads=6
+dalvik.vm.boot-dex2oat-threads=4
 dalvik.vm.dex2oat-threads=4
 dalvik.vm.dex2oat-cpu-set=0,1,2,3,4,5
 dalvik.vm.background-dex2oat-threads=2

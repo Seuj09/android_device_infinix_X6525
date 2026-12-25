@@ -1,46 +1,8 @@
-diff --git a/services/core/java/com/android/server/am/ActivityManagerService.java b/services/core/java/com/android/server/am/ActivityManagerService.java
-index 39636e28d8c0..8627aacc789c 100644
---- a/services/core/java/com/android/server/am/ActivityManagerService.java
-+++ b/services/core/java/com/android/server/am/ActivityManagerService.java
-@@ -5446,7 +5446,10 @@ public class ActivityManagerService extends IActivityManager.Stub
-         showMteOverrideNotificationIfActive();
- 
-         t.traceEnd();
--        ProcessFreezerManager.getInstance().init(mFreezer);
-+        ProcessFreezerManager freezer = ProcessFreezerManager.getInstance();
-+        if (freezer != null) {
-+            freezer.init(mFreezer);
-+        }
-     }
- 
-     private void showConsoleNotificationIfActive() {
-diff --git a/services/core/java/com/android/server/am/ProcessFreezerManager.java b/services/core/java/com/android/server/am/ProcessFreezerManager.java
-index edaca083f0a2..e3a0039fbf37 100644
---- a/services/core/java/com/android/server/am/ProcessFreezerManager.java
-+++ b/services/core/java/com/android/server/am/ProcessFreezerManager.java
-@@ -17,6 +17,7 @@ import android.os.Trace;
- import android.os.IBinder;
- import android.os.Process;
- import android.os.Handler;
-+import android.os.SystemProperties;
- import android.util.Slog;
- import android.util.ArrayMap;
- import android.util.SparseArray;
-@@ -58,7 +59,8 @@ public class ProcessFreezerManager {
-     private static volatile int mCpuUsageThreshold = DEFAULT_CPU_USAGE_THRESHOLD;
-     private static volatile long mDelayUnfreezeTimeout = DEFAULT_DELAY_UNFREEZER_TIMEOUT;
-     private static volatile boolean mUseDebug = false;
--    private static volatile boolean mUseFreezerManager = true;
-+    private static volatile boolean mUseFreezerManager =
-+            SystemProperties.getBoolean("persist.sys.process_freezer_manager", true);
- 
-     public static ProcessFreezerManager getInstance() {
-         if (!mUseFreezerManager) {
 diff --git a/services/core/java/com/android/server/power/PowerManagerService.java b/services/core/java/com/android/server/power/PowerManagerService.java
-index a76aeb65e1d4..e9c6b9261387 100644
+index 56e905d..16e05a1 100644
 --- a/services/core/java/com/android/server/power/PowerManagerService.java
 +++ b/services/core/java/com/android/server/power/PowerManagerService.java
-@@ -1459,6 +1459,7 @@ public final class PowerManagerService extends SystemService
+@@ -1466,6 +1466,7 @@ public final class PowerManagerService extends SystemService
                  mContext.getSystemService(DeviceStateManager.class).registerCallback(
                          new HandlerExecutor(mHandler), new DeviceStateListener());
              }
@@ -48,9 +10,9 @@ index a76aeb65e1d4..e9c6b9261387 100644
          }
      }
  
-@@ -5039,6 +5040,7 @@ public final class PowerManagerService extends SystemService
-                 && mBatterySaverStateMachine.getBatterySaverController().isLaunchBoostDisabled()) {
-             return false;
+@@ -5083,6 +5084,7 @@ public final class PowerManagerService extends SystemService
+         if (mode == Mode.SUSTAINED_PERFORMANCE) {
+             mSustainedPerformanceMode = enabled;
          }
 +        PulseCoreBridge.onPowerModeChanged(mode, enabled);
          return mNativeWrapper.nativeSetPowerMode(mode, enabled);
@@ -58,10 +20,10 @@ index a76aeb65e1d4..e9c6b9261387 100644
  
 diff --git a/services/core/java/com/android/server/power/PulseCoreBridge.java b/services/core/java/com/android/server/power/PulseCoreBridge.java
 new file mode 100644
-index 000000000000..1e366c448bc6
+index 0000000..7cb66cc
 --- /dev/null
 +++ b/services/core/java/com/android/server/power/PulseCoreBridge.java
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,400 @@
 +/*
 + * Copyright (C) 2026 The Lunaris-AOSP Project
 + *
@@ -97,9 +59,12 @@ index 000000000000..1e366c448bc6
 +
 +import com.android.internal.os.BackgroundThread;
 +
++import java.io.BufferedReader;
 +import java.io.File;
++import java.io.FileInputStream;
 +import java.io.FileOutputStream;
 +import java.io.IOException;
++import java.io.InputStreamReader;
 +import java.nio.charset.StandardCharsets;
 +
 +/**
@@ -110,15 +75,16 @@ index 000000000000..1e366c448bc6
 + *  - Mode.GAME_LOADING / Mode.LAUNCH -> "ultra" (configurable)
 + *  - GameSpace / Mode.GAME + Performance Mode -> "ultra" (configurable)
 + *  - GameSpace / Mode.GAME standard -> "gaming"
-+ *  - Mode.EXPENSIVE_RENDERING -> framepulse/render_sprint=1 + >= "gaming"
++ *  - Mode.EXPENSIVE_RENDERING -> arm framepulse/render_sprint if disabled + >= "gaming"
 + *  - GameSpace "Bypass charging" toggle -> /sys/kernel/pulsecore/bypass_charging
 + *    (mirrored to /sys/kernel/pulsecore/thermflow/bypass)
-+ *  - Lunaris Performance Mode (persist.sys.power_mode_perf=1) -> "ultra"
++ *  - Lunaris Performance Mode (Settings.System or sysprop persist.sys.power_mode_perf=1) -> "ultra"
 + *  - Screen-off unplugged standby -> "battery" (plugged in preserves base profile)
 + *  - Normal interactive -> persist.sys.pulsecore.profile (default "smooth")
 + *
-+ * Respects runtime opt-out (persist.sys.pulsecore.auto_profile=false) and never
-+ * clobbers manual PulseCore WebUI profile overrides while ROM state is unchanged.
++ * Respects runtime opt-out (persist.sys.pulsecore.auto_profile=false) and reconciles
++ * against live /sys/kernel/pulsecore/profile on state transitions so external kernel/CLI
++ * changes cannot leave mLastApplied desynchronized.
 + */
 +final class PulseCoreBridge {
 +    private static final String TAG = "PulseCoreBridge";
@@ -151,7 +117,7 @@ index 000000000000..1e366c448bc6
 +    private boolean mGameLoading = false;
 +    private boolean mLaunching = false;
 +    private boolean mExpensiveRendering = false;
-+    private boolean mPerfMode = false;
++    private boolean mPerfModeSetting = false;
 +    private boolean mBypassChargePref = false;
 +    private boolean mBypassDriven = false;
 +    private boolean mRenderSprintDriven = false;
@@ -191,15 +157,19 @@ index 000000000000..1e366c448bc6
 +        inst.mHandler.post(() -> {
 +            switch (mode) {
 +                case Mode.GAME:
++                    if (inst.mPowerModeGame == enabled) return;
 +                    inst.mPowerModeGame = enabled;
 +                    break;
 +                case Mode.GAME_LOADING:
++                    if (inst.mGameLoading == enabled) return;
 +                    inst.mGameLoading = enabled;
 +                    break;
 +                case Mode.LAUNCH:
++                    if (inst.mLaunching == enabled) return;
 +                    inst.mLaunching = enabled;
 +                    break;
 +                case Mode.EXPENSIVE_RENDERING:
++                    if (inst.mExpensiveRendering == enabled) return;
 +                    inst.mExpensiveRendering = enabled;
 +                    break;
 +                default:
@@ -236,18 +206,24 @@ index 000000000000..1e366c448bc6
 +                    if (action == null) return;
 +                    switch (action) {
 +                        case Intent.ACTION_SCREEN_ON:
++                            if (mScreenOn) return;
 +                            mScreenOn = true;
 +                            break;
 +                        case Intent.ACTION_SCREEN_OFF:
++                            if (!mScreenOn) return;
 +                            mScreenOn = false;
 +                            break;
 +                        case Intent.ACTION_BATTERY_CHANGED:
-+                            mPluggedIn = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
++                            final boolean plugged = intent.getIntExtra(
++                                    BatteryManager.EXTRA_PLUGGED, 0) != 0;
++                            if (plugged == mPluggedIn) return;
++                            mPluggedIn = plugged;
 +                            break;
 +                        case PowerManager.ACTION_POWER_SAVE_MODE_CHANGED:
-+                            if (mPowerManager != null) {
-+                                mPowerSave = mPowerManager.isPowerSaveMode();
-+                            }
++                            if (mPowerManager == null) return;
++                            final boolean powerSave = mPowerManager.isPowerSaveMode();
++                            if (powerSave == mPowerSave) return;
++                            mPowerSave = powerSave;
 +                            break;
 +                        default:
 +                            return;
@@ -288,10 +264,15 @@ index 000000000000..1e366c448bc6
 +        final ContentResolver cr = mContext.getContentResolver();
 +        mGamingActive = Settings.Secure.getIntForUser(
 +                cr, SETTING_GAMING_ACTIVE, 0, UserHandle.USER_CURRENT) == 1;
-+        mPerfMode = Settings.System.getIntForUser(
++        mPerfModeSetting = Settings.System.getIntForUser(
 +                cr, SETTING_PERF_MODE, 0, UserHandle.USER_CURRENT) == 1;
 +        mBypassChargePref = Settings.System.getIntForUser(
 +                cr, SETTING_BYPASS_CHARGE, 0, UserHandle.USER_CURRENT) == 1;
++    }
++
++    private boolean isPerfModeActive() {
++        return mPerfModeSetting
++                || SystemProperties.getBoolean(SETTING_PERF_MODE, false);
 +    }
 +
 +    private static String sanitizeProfile(String p, String fallback) {
@@ -303,10 +284,25 @@ index 000000000000..1e366c448bc6
 +            case "bypass":
 +            case "gaming":
 +            case "ultra":
++            case "performance":
 +                return p.trim();
 +            default:
 +                return fallback;
 +        }
++    }
++
++    private static boolean profilesMatch(String target, String live) {
++        if (target.equals(live)) {
++            return true;
++        }
++        // PulseCore 5.15 v2 maps legacy aliases "smooth" -> "balanced" and "ultra" -> "performance".
++        if ("smooth".equals(target) && "balanced".equals(live)) {
++            return true;
++        }
++        if ("ultra".equals(target) && "performance".equals(live)) {
++            return true;
++        }
++        return false;
 +    }
 +
 +    private static String getBaseProfile() {
@@ -323,9 +319,11 @@ index 000000000000..1e366c448bc6
 +
 +    private void syncStateLocked() {
 +        if (!SystemProperties.getBoolean(PROP_AUTO, true)) {
++            mLastApplied = null;
 +            return;
 +        }
 +        final boolean inGame = mScreenOn && (mGamingActive || mPowerModeGame);
++        final boolean perfMode = isPerfModeActive();
 +
 +        // Sync GameSpace "Bypass charging" toggle to 5.15 HW bypass + ThermFlow mirror.
 +        final boolean wantBypass = inGame && mBypassChargePref;
@@ -335,15 +333,19 @@ index 000000000000..1e366c448bc6
 +            }
 +        }
 +
-+        // Guarantee FramePulse render_sprint is armed while Mode.EXPENSIVE_RENDERING is active.
++        // Temporarily arm FramePulse render_sprint during Mode.EXPENSIVE_RENDERING if disabled,
++        // and restore it to "0" afterward without clobbering a default/user-enabled "1".
 +        final boolean wantRenderSprint = mScreenOn && !mPowerSave && mExpensiveRendering;
 +        if (wantRenderSprint && !mRenderSprintDriven) {
-+            if (new File(RENDER_SPRINT_NODE).exists()
-+                    && writeNode(RENDER_SPRINT_NODE, "1")) {
++            final String curSprint = readNode(RENDER_SPRINT_NODE);
++            if ("0".equals(curSprint) && writeNode(RENDER_SPRINT_NODE, "1")) {
 +                mRenderSprintDriven = true;
 +            }
-+        } else if (!wantRenderSprint) {
-+            mRenderSprintDriven = false;
++        } else if (!wantRenderSprint && mRenderSprintDriven) {
++            if (!new File(RENDER_SPRINT_NODE).exists()
++                    || writeNode(RENDER_SPRINT_NODE, "0")) {
++                mRenderSprintDriven = false;
++            }
 +        }
 +
 +        final String target;
@@ -352,12 +354,12 @@ index 000000000000..1e366c448bc6
 +        } else if (mScreenOn && (mGameLoading || mLaunching)) {
 +            target = getGamePerfProfile();
 +        } else if (inGame) {
-+            target = mPerfMode ? getGamePerfProfile() : "gaming";
-+        } else if (mScreenOn && mPerfMode) {
++            target = perfMode ? getGamePerfProfile() : "gaming";
++        } else if (mScreenOn && perfMode) {
 +            target = getGamePerfProfile();
 +        } else if (mScreenOn && mExpensiveRendering) {
 +            final String base = getBaseProfile();
-+            target = "ultra".equals(base) ? "ultra" : "gaming";
++            target = ("ultra".equals(base) || "performance".equals(base)) ? base : "gaming";
 +        } else if (!mScreenOn && !mPluggedIn) {
 +            // Unplugged screen-off standby: drop to battery profile.
 +            // While plugged in + screen off, keep base profile so overnight charging reaches 100%.
@@ -366,7 +368,12 @@ index 000000000000..1e366c448bc6
 +            target = getBaseProfile();
 +        }
 +
-+        if (target.equals(mLastApplied)) {
++        final String live = readNode(PROFILE_NODE);
++        if (target.equals(mLastApplied) && (live == null || profilesMatch(target, live))) {
++            return;
++        }
++        if (live != null && profilesMatch(target, live)) {
++            mLastApplied = target;
 +            return;
 +        }
 +        if (writeNode(PROFILE_NODE, target)) {
@@ -395,6 +402,16 @@ index 000000000000..1e366c448bc6
 +            }
 +        }
 +        return hwOk || tfOk;
++    }
++
++    private static String readNode(String path) {
++        try (BufferedReader br = new BufferedReader(
++                new InputStreamReader(new FileInputStream(path), StandardCharsets.UTF_8))) {
++            final String line = br.readLine();
++            return line != null ? line.trim() : null;
++        } catch (IOException e) {
++            return null;
++        }
 +    }
 +
 +    private static boolean writeNode(String path, String value) {

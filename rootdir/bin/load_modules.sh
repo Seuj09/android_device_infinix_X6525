@@ -42,7 +42,7 @@ while [ "$i" -lt 50 ]; do
     if has_touch_input; then
         break
     fi
-    /system/bin/usleep 100000 2>/dev/null || sleep 1
+    sleep 0.1 2>/dev/null || /system/bin/usleep 100000 2>/dev/null || { sleep 1; i=$((i + 9)); }
     i=$((i + 1))
 done
 

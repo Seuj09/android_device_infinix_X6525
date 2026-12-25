@@ -172,6 +172,11 @@ TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/rootdir/etc/fstab.X6525
 TARGET_RECOVERY_PIXEL_FORMAT := RGBX_8888
 BOARD_DO_NOT_STRIP_VENDOR_RAMDISK_MODULES := true
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES := $(wildcard $(DEVICE_PATH)/prebuilts/modules/*.ko)
+ifeq ($(TARGET_FORCE_PREBUILT_KERNEL),true)
+ifeq ($(strip $(BOARD_VENDOR_RAMDISK_KERNEL_MODULES)),)
+$(error X6525: $(DEVICE_PATH)/prebuilts/modules/*.ko is empty while TARGET_FORCE_PREBUILT_KERNEL=true; populate prebuilts/ per $(DEVICE_PATH)/prebuilts/README.md before building)
+endif
+endif
 BOARD_VENDOR_RAMDISK_KERNEL_MODULES_LOAD := $(strip $(shell cat $(DEVICE_PATH)/rootdir/etc/modules.load))
 BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD := $(strip $(shell cat $(DEVICE_PATH)/rootdir/etc/modules.load.recovery))
 BOARD_DO_NOT_STRIP_RECOVERY_MODULES := true
@@ -183,18 +188,18 @@ BOARD_RECOVERY_KERNEL_MODULES_LOAD := $(BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MOD
 # ----------------------------------------------------------------------------
 BOARD_AVB_ENABLE := true
 # --flags 3 == disable verity + disable verification. Fine for a custom ROM;
-# the bootloader is unlocked anyway.
+# the bootloader is unlocked anyway. Keep --flags 3 ONLY on top-level vbmeta:
+# chained vbmeta_system/vbmeta_vendor descriptors must carry flags 0 per
+# libavb/avb_slot_verify.c.
 BOARD_AVB_MAKE_VBMETA_IMAGE_ARGS += --flags 3
 
 BOARD_AVB_VBMETA_SYSTEM := system system_ext product
-BOARD_AVB_MAKE_VBMETA_SYSTEM_IMAGE_ARGS += --flags 3
 BOARD_AVB_VBMETA_SYSTEM_KEY_PATH := external/avb/test/data/testkey_rsa4096.pem
 BOARD_AVB_VBMETA_SYSTEM_ALGORITHM := SHA256_RSA4096
 BOARD_AVB_VBMETA_SYSTEM_ROLLBACK_INDEX := $(PLATFORM_SECURITY_PATCH_TIMESTAMP)
 BOARD_AVB_VBMETA_SYSTEM_ROLLBACK_INDEX_LOCATION := 1
 
 BOARD_AVB_VBMETA_VENDOR := vendor odm vendor_dlkm
-BOARD_AVB_MAKE_VBMETA_VENDOR_IMAGE_ARGS += --flags 3
 BOARD_AVB_VBMETA_VENDOR_KEY_PATH := external/avb/test/data/testkey_rsa4096.pem
 BOARD_AVB_VBMETA_VENDOR_ALGORITHM := SHA256_RSA4096
 BOARD_AVB_VBMETA_VENDOR_ROLLBACK_INDEX := $(PLATFORM_SECURITY_PATCH_TIMESTAMP)
@@ -214,6 +219,7 @@ TARGET_ODM_PROP += $(DEVICE_PATH)/odm.prop
 # ----------------------------------------------------------------------------
 WIFI_MULTIPLE_VENDOR_HALS := true
 WIFI_AVOID_IFACE_RESET_MAC_CHANGE := true
+WIFI_HIDL_UNIFIED_SUPPLICANT_SERVICE_RC_ENTRY := true
 
 # ----------------------------------------------------------------------------
 # VINTF

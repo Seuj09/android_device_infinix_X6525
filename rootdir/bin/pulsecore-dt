@@ -26,11 +26,15 @@ read_node() {
 }
 
 get_ram_tier() {
+    prop_tier=$(getprop ro.vendor.pulsecore.ram_tier 2>/dev/null)
+    case "$prop_tier" in
+        3gb|4gb) echo "$prop_tier"; return ;;
+    esac
     mem_kb=$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo 2>/dev/null)
     case "$mem_kb" in
         ''|*[!0-9]*) echo "4gb"; return ;;
     esac
-    if [ "$mem_kb" -lt 3500000 ]; then
+    if [ "$mem_kb" -lt 3200000 ]; then
         echo "3gb"
     else
         echo "4gb"
@@ -506,8 +510,34 @@ cmd_angle() {
 # Returns: "1" (GPU comp live), "0" (HWC overlays live), or "n/a" (binder unreachable).
 sf_hw_overlay_live() {
     out=$(service call SurfaceFlinger 1010 2>/dev/null) || { echo "n/a"; return; }
-    # Parcel output lines like: Result: Parcel(00000000 00000000 00000000 00000000 00000001 '...')
-    hex=$(echo "$out" | tr -cs '0-9a-fA-F' ' ' | awk '{print $5}')
+    # Handle both single-line Parcel(00000000 ... 00000001 '...') and multi-line 0x00000000: ... formats.
+    hex=$(printf '%s\n' "$out" | awk -v sq="'" '
+        BEGIN { n = 0; in_p = 0 }
+        {
+            line = $0
+            if (!in_p) {
+                p = index(line, "Parcel(")
+                if (!p) next
+                line = substr(line, p + 7)
+                in_p = 1
+            }
+            q = index(line, sq)
+            if (q) line = substr(line, 1, q - 1)
+            gsub(/[()]/, " ", line)
+            cnt = split(line, a, /[ \t\r\n]+/)
+            for (i = 1; i <= cnt; i++) {
+                tok = a[i]
+                if (tok ~ /^0x[0-9a-fA-F]+:$/) continue
+                if (length(tok) == 8 && tok ~ /^[0-9a-fA-F]+$/) {
+                    n++
+                    if (n == 5) {
+                        print tolower(tok)
+                        exit
+                    }
+                }
+            }
+        }
+    ')
     case "$hex" in
         00000001) echo "1" ;;
         00000000) echo "0" ;;
@@ -623,18 +653,18 @@ cmd_blur() {
             setprop persist.sys.pulsecore.blur_mode darkmoon
             setprop debug.renderengine.blur_algorithm kawase_darkmoon
             setprop persist.sysui.disableBlur false
-            echo "PulseCore-DT blur mode set to: darkmoon (lightweight Mali-G57 blur)"
+            echo "PulseCore-DT blur mode set to: darkmoon (lightweight Mali-G57 blur; reboot required for RenderEngine to apply)"
             ;;
         full)
             setprop persist.sys.pulsecore.blur_mode full
             setprop debug.renderengine.blur_algorithm kawase_dual_filter_v2
             setprop persist.sysui.disableBlur false
-            echo "PulseCore-DT blur mode set to: full (KawaseDualFilterV2)"
+            echo "PulseCore-DT blur mode set to: full (KawaseDualFilterV2; reboot required for RenderEngine to apply)"
             ;;
         off)
             setprop persist.sys.pulsecore.blur_mode off
             setprop persist.sysui.disableBlur true
-            echo "PulseCore-DT blur mode set to: off"
+            echo "PulseCore-DT blur mode set to: off (reboot required for SystemUI/RenderEngine to apply)"
             ;;
         *)
             echo "Invalid blur mode '$m'. Valid: darkmoon full off"

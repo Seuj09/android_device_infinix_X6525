@@ -4,11 +4,11 @@
 #
 # Clean LunarisOS x PulseCore ("Smoother Than Ever" v2.1) ZRAM & VM init for X6525 (3 GB & 4 GB+ LPDDR4X).
 # Replaces stock Android 13 Go/XOS init.ram.gms.rc:
-# - Disables out-of-tree zram_dedup (use_dedup=0: eliminates jhash + RB-tree spinlocks +
-#   decompress-on-write memcmp stalls & ~25MB slab overhead while keeping lockless ZRAM_SAME).
-# - Sets comp_algorithm=lz4kd explicitly before swapon_all /vendor/etc/fstab.enableswap.
-# - Keeps legacy vmpressure process_reclaim=0 so MGLRU + MemPulse run uncontested.
-# - Aligns swappiness=100 and direct_swappiness=60 with x6525-perf.rc (zero boot race).
+# - Activates ZRAM on boot (zsmalloc.ko & zram.ko load in first-stage) so 3 GB & 4 GB
+#   devices have full swap headroom BEFORE zygote, boot-dex2oat, and GMS start.
+# - Sets comp_algorithm fallback chain (lzo-rle -> lz4 -> lz4kd) before swapon_all.
+# - Aligns page-cluster=0, swappiness=100, watermark_boost_factor=0, and THP=never
+#   with x6525-perf.rc (zero boot race, no dead 5.4 sysfs no-ops).
 
 on property:ro.boot.ddrsize=3072M
     setprop ro.vendor.ramconfig 12
@@ -23,17 +23,14 @@ on property:ro.boot.ddrsize=8192M
     setprop ro.vendor.ramconfig 12
     setprop ro.vendor.pulsecore.ram_tier 4gb
 
-on property:sys.boot_completed=1
+on boot
     write /proc/sys/vm/page-cluster 0
     write /proc/sys/vm/swappiness 100
-    write /proc/sys/vm/direct_swappiness 60
-    write /sys/block/zram0/use_dedup 0
     # Kernel-agnostic ZRAM compression fallback chain (lz4kd -> lz4 -> lzo-rle)
     write /sys/block/zram0/comp_algorithm lzo-rle
     write /sys/block/zram0/comp_algorithm lz4
     write /sys/block/zram0/comp_algorithm lz4kd
     swapon_all /vendor/etc/fstab.enableswap
-    write /sys/module/process_reclaim/parameters/enable_process_reclaim 0
     write /proc/sys/vm/writeback_swapcache 1
     write /proc/sys/vm/watermark_boost_factor 0
     write /sys/kernel/mm/transparent_hugepage/enabled never
