@@ -57,6 +57,7 @@ on boot
     chown system system /sys/kernel/pulsecore/profile
     chown system system /sys/kernel/pulsecore/enabled
     chown system system /sys/kernel/pulsecore/bypass_charging
+    chown system system /sys/kernel/pulsecore/gpu_oc_max_khz
     chown system system /sys/kernel/pulsecore/thermflow/bypass
     chown system system /sys/kernel/pulsecore/thermflow/charge_cap_enabled
     chown system system /sys/kernel/pulsecore/framepulse/render_sprint
@@ -65,6 +66,7 @@ on boot
     chmod 0664 /sys/kernel/pulsecore/profile
     chmod 0664 /sys/kernel/pulsecore/enabled
     chmod 0664 /sys/kernel/pulsecore/bypass_charging
+    chmod 0664 /sys/kernel/pulsecore/gpu_oc_max_khz
     chmod 0664 /sys/kernel/pulsecore/thermflow/bypass
     chmod 0664 /sys/kernel/pulsecore/thermflow/charge_cap_enabled
     chmod 0664 /sys/kernel/pulsecore/framepulse/render_sprint
@@ -189,6 +191,28 @@ on property:persist.sys.pulsecore.profile=ultra
     write /sys/block/mmcblk0/queue/iosched/fifo_batch 4
 
 on property:persist.sys.pulsecore.profile=ultra && property:ro.boot.ddrsize=3072M
+    write /proc/sys/vm/extra_free_kbytes 12288
+
+# PulseCore v2.0.0 canonical "performance" profile (mirrors ultra fallback & VM cushion)
+on property:persist.sys.pulsecore.profile=performance
+    write /sys/kernel/pulsecore/profile performance
+    write /sys/kernel/pulsecore/mempulse/mglru_min_ttl_ms 0
+    write /sys/kernel/pulsecore/mempulse/touch_ttl_boost_ms 0
+    write /sys/block/mmcblk0/queue/read_ahead_kb 512
+    write /proc/sys/vm/extra_free_kbytes 16384
+    write /dev/cpuctl/top-app/cpu.uclamp.min 35
+    write /dev/cpuctl/background/cpu.uclamp.max 25
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 0
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 20000
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/freq_margin 26
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/up_rate_limit_us 0
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/down_rate_limit_us 25000
+    write /sys/devices/system/cpu/cpufreq/policy6/schedutil/freq_margin 34
+    write /sys/block/mmcblk0/queue/iosched/read_expire 32
+    write /sys/block/mmcblk0/queue/iosched/writes_starved 1
+    write /sys/block/mmcblk0/queue/iosched/fifo_batch 4
+
+on property:persist.sys.pulsecore.profile=performance && property:ro.boot.ddrsize=3072M
     write /proc/sys/vm/extra_free_kbytes 12288
 
 # PulseCore-DT: LunarisOS Performance Mode QS tile hook (works on non-PulseCore kernels too)
@@ -318,6 +342,7 @@ on property:sys.boot_completed=1
     chown system system /sys/kernel/pulsecore/profile
     chown system system /sys/kernel/pulsecore/enabled
     chown system system /sys/kernel/pulsecore/bypass_charging
+    chown system system /sys/kernel/pulsecore/gpu_oc_max_khz
     chown system system /sys/kernel/pulsecore/thermflow/bypass
     chown system system /sys/kernel/pulsecore/thermflow/charge_cap_enabled
     chown system system /sys/kernel/pulsecore/framepulse/render_sprint
@@ -326,6 +351,7 @@ on property:sys.boot_completed=1
     chmod 0664 /sys/kernel/pulsecore/profile
     chmod 0664 /sys/kernel/pulsecore/enabled
     chmod 0664 /sys/kernel/pulsecore/bypass_charging
+    chmod 0664 /sys/kernel/pulsecore/gpu_oc_max_khz
     chmod 0664 /sys/kernel/pulsecore/thermflow/bypass
     chmod 0664 /sys/kernel/pulsecore/thermflow/charge_cap_enabled
     chmod 0664 /sys/kernel/pulsecore/framepulse/render_sprint

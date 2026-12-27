@@ -51,10 +51,13 @@ Usage:
       CPU/GPU clocks & governors, AudioShield/RT uclamp, I/O scheduler, ZRAM,
       LMKD PSI, ANGLE-Next mode, renderer/HWUI, blur engine, and thermals.
 
-  pulsecore-dt profile <battery|balanced|smooth|bypass|gaming|ultra>
+  pulsecore-dt profile <battery|balanced|smooth|bypass|gaming|performance|ultra>
       Switch active performance profile LIVE on BOTH PulseCore kernels
-      (including Ultra Game Fine-Tune) AND generic/third-party kernels
+      (including v2.0.0 performance / Ultra Game Fine-Tune) AND generic/third-party kernels
       (tunes schedutil, uclamp, ADIOS/mq-deadline, readahead & 3GB/4GB VM).
+
+  pulsecore-dt gpu-oc <850|900|status>
+      Inspect or switch Helix v2.0 Mali-G57 Tier-2 GPU OC ceiling (850000 or 900000 kHz).
 
   pulsecore-dt game-on [package]
       Enter standalone gaming mode (works on ANY kernel!): saves current
@@ -341,7 +344,7 @@ apply_generic_profile() {
             w /sys/block/mmcblk0/queue/read_ahead_kb "$ra_game"
             w /proc/sys/vm/extra_free_kbytes "$efk_game"
             ;;
-        ultra)
+        performance|ultra)
             w /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 0
             w /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 22000
             w /sys/devices/system/cpu/cpufreq/policy0/schedutil/freq_margin 30
@@ -365,7 +368,7 @@ apply_generic_profile() {
 cmd_profile() {
     p="${1:-}"
     case "$p" in
-        battery|balanced|smooth|bypass|gaming|ultra)
+        battery|balanced|smooth|bypass|gaming|performance|ultra)
             setprop persist.sys.pulsecore.profile "$p" 2>/dev/null || true
             PC_SVC=/data/adb/modules/pulsecore/service.sh
             if [ -d /sys/kernel/pulsecore ]; then
@@ -383,7 +386,7 @@ cmd_profile() {
             echo "PulseCore-DT profile set to: $p"
             ;;
         *)
-            echo "Invalid profile '$p'. Valid: battery balanced smooth bypass gaming ultra"
+            echo "Invalid profile '$p'. Valid: battery balanced smooth bypass gaming performance ultra"
             return 1
             ;;
     esac
@@ -995,6 +998,11 @@ cmd_verify() {
             [ "$idle_gov" = "teo" ] && chk PASS "CPUIdle governor=teo (low wake-latency + idle power savings)" || chk WARN "CPUIdle governor=$idle_gov (recommend teo on 5.15+)"
             [ -e /sys/fs/cgroup/cgroup.procs ] && chk PASS "Cgroup v2 active (/sys/fs/cgroup freezer ready)" || chk WARN "Cgroup v2 not mounted at /sys/fs/cgroup"
             [ -e /sys/kernel/pulsecore/bypass_charging ] && chk PASS "5.15 Hardware Bypass Charging node ready (/sys/kernel/pulsecore/bypass_charging)" || chk WARN "Hardware Bypass Charging sysfs not present"
+            if [ -r /sys/kernel/pulsecore/gpu_oc_max_khz ]; then
+                oc_khz=$(read_node /sys/kernel/pulsecore/gpu_oc_max_khz)
+                oc_fb=$(read_node /sys/kernel/pulsecore/gpu_oc_fallback)
+                chk PASS "Helix v2.0 Mali-G57 GPU OC bridge active (max=${oc_khz}kHz fallback=${oc_fb})"
+            fi
             ;;
     esac
     if [ -r /sys/kernel/pulsecore/telemetry ] && grep -q "^pgpu_ddr_tier=" /sys/kernel/pulsecore/telemetry 2>/dev/null; then
@@ -1005,6 +1013,32 @@ cmd_verify() {
 
     echo "Summary: PASS=$pass WARN=$warn FAIL=$fail"
     [ "$fail" -eq 0 ]
+}
+
+cmd_gpu_oc() {
+    OC_NODE=/sys/kernel/pulsecore/gpu_oc_max_khz
+    FB_NODE=/sys/kernel/pulsecore/gpu_oc_fallback
+    if [ ! -e "$OC_NODE" ]; then
+        echo "Mali-G57 GPU OC bridge not present (requires Helix Tweaked v2.0+ kernel)."
+        return 1
+    fi
+    case "${1:-status}" in
+        850|850000)
+            w "$OC_NODE" 850000
+            echo "Mali-G57 GPU OC max_khz: $(read_node "$OC_NODE") (fallback=$(read_node "$FB_NODE"))"
+            ;;
+        900|900000)
+            w "$OC_NODE" 900000
+            echo "Mali-G57 GPU OC max_khz: $(read_node "$OC_NODE") (fallback=$(read_node "$FB_NODE"))"
+            ;;
+        status)
+            echo "Mali-G57 GPU OC max_khz: $(read_node "$OC_NODE") (fallback=$(read_node "$FB_NODE"))"
+            ;;
+        *)
+            echo "Usage: pulsecore-dt gpu-oc <850|900|status>"
+            return 1
+            ;;
+    esac
 }
 
 cmd_bypass() {
@@ -1170,6 +1204,10 @@ case "${1:-}" in
     bypass)
         shift
         cmd_bypass "${1:-status}"
+        ;;
+    gpu-oc)
+        shift
+        cmd_gpu_oc "${1:-status}"
         ;;
     boot-tune)
         cmd_boot_tune

@@ -16,6 +16,9 @@ load_panel()
 {
     load_if_missing omnivision_tcm_modules /lib/modules/omnivision_tcm-modules.ko
     load_if_missing omnivision_tcm_modules /vendor/lib/modules/omnivision_tcm-modules.ko
+    load_if_missing focaltech_touch_modules /lib/modules/focaltech_touch-modules.ko
+    load_if_missing trusty_tui /lib/modules/trusty-tui.ko
+    load_if_missing novatek_nt36528_spi_ts /lib/modules/novatek_nt36528_spi_ts.ko
 }
 
 has_touch_input()

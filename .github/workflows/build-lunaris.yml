@@ -1,4 +1,4 @@
-name: Build LunarisOS 3.14 (X6525)
+name: Build LunarisOS (X6525)
 
 on:
   workflow_dispatch:
@@ -22,8 +22,9 @@ on:
       kernel_source:
         description: "5.15.178 kernel/module prebuilts source"
         type: choice
-        default: "release-v2"
+        default: "helix-v2"
         options:
+          - "helix-v2"
           - "release-v2"
           - "kernel-ci-latest"
       upload_release:
@@ -50,10 +51,12 @@ env:
   VENDOR_REPO: Seuj09/android_vendor_infinix_X6525
   KERNEL_REPO: Seuj09/android_kernel_ums9230_5.15
   V2_RELEASE_TAG: V2
+  HELIX_V2_RELEASE_TAG: v2.0
+  HELIX_V2_AK3_ZIP: Helix-Tweaked-UMS9230-5.15-v2.0-r79-AK3.zip
 
 jobs:
   build:
-    name: LunarisOS 3.14 X6525 (${{ inputs.build_type }}, GMS=${{ inputs.with_gms }})
+    name: LunarisOS X6525 (${{ inputs.build_type }}, GMS=${{ inputs.with_gms }}, K=${{ inputs.kernel_source }})
     runs-on: namespace-profile-builder
     timeout-minutes: 360
 
@@ -130,7 +133,7 @@ jobs:
           git config --global color.ui false
           git lfs install --skip-repo
 
-      - name: Sync LunarisOS 3.14 source tree
+      - name: Sync LunarisOS source tree
         shell: bash
         run: |
           set -euxo pipefail
@@ -345,7 +348,30 @@ jobs:
             cp -f "$found" "$PB/firmware/$fw"
           done
 
-          if [ "${{ inputs.kernel_source }}" = "release-v2" ]; then
+          if [ "${{ inputs.kernel_source }}" = "helix-v2" ]; then
+            echo "Downloading Helix Tweaked v2.0 AK3 release (${HELIX_V2_RELEASE_TAG}) from ${KERNEL_REPO}"
+            mkdir -p "$PB_WORK/helix/unpacked"
+            gh release download "$HELIX_V2_RELEASE_TAG" -R "$KERNEL_REPO" \
+              -p "$HELIX_V2_AK3_ZIP" -p "SHA256SUMS.txt" \
+              -D "$PB_WORK/helix"
+            (cd "$PB_WORK/helix" && sha256sum -c SHA256SUMS.txt)
+            unzip -q "$PB_WORK/helix/$HELIX_V2_AK3_ZIP" -d "$PB_WORK/helix/unpacked"
+
+            HDIR="$PB_WORK/helix/unpacked"
+            test -s "$HDIR/Image" && test -s "$HDIR/x6525_dtb.img" && test -s "$HDIR/dtbo.img"
+            test -d "$HDIR/x6525_modules/vendor_boot" && test -d "$HDIR/x6525_modules/vendor_dlkm"
+
+            cp -f "$HDIR/Image" "$PB/kernel"
+            cp -f "$HDIR/x6525_dtb.img" "$PB/dtb/dtb.dtb"
+            cp -f "$HDIR/dtbo.img" "$PB/dtbo.img"
+
+            rm -f "$PB/modules"/*.ko "$PB/recovery_modules"/*.ko "$PB/vendor_dlkm"/*
+            cp -f "$HDIR/x6525_modules/vendor_boot"/*.ko "$PB/modules/"
+            cp -f "$HDIR/x6525_modules/vendor_boot/omnivision_tcm-modules.ko" "$PB/recovery_modules/omnivision_tcm-modules.ko"
+            cp -f "$HDIR/x6525_modules/vendor_boot/modules.load" "$ROM_DIR/device/infinix/X6525/rootdir/etc/modules.load"
+            cp -f "$HDIR/x6525_modules/vendor_boot/modules.load.recovery" "$ROM_DIR/device/infinix/X6525/rootdir/etc/modules.load.recovery"
+            cp -f "$HDIR/x6525_modules/vendor_dlkm"/* "$PB/vendor_dlkm/"
+          elif [ "${{ inputs.kernel_source }}" = "release-v2" ]; then
             cp -f "$PB_WORK/unpacked_boot/kernel" "$PB/kernel"
             cp -f "$PB_WORK/unpacked_vb/dtb" "$PB/dtb/dtb.dtb"
             cp -f "$PB_WORK/v2/dtbo.img" "$PB/dtbo.img"
@@ -529,7 +555,7 @@ jobs:
 
           echo "Pre-build sanity gate PASSED."
 
-      - name: Build LunarisOS 3.14 (mka bacon)
+      - name: Build LunarisOS (target-files + VNDK v33 vendor fix + OTA)
         shell: bash
         run: |
           set -eo pipefail
@@ -554,12 +580,19 @@ jobs:
             mka installclean || true
           fi
 
+          LINEAGE_VERSION=$(get_build_var LINEAGE_VERSION)
+          KEY_CERT_PAIR=$(get_build_var DEFAULT_KEY_CERT_PAIR)
+          OUT="$ROM_DIR/out/target/product/X6525"
+          HOST_OUT="$ROM_DIR/out/host/linux-x86"
+          test -n "$LINEAGE_VERSION" && test -n "$KEY_CERT_PAIR"
+          echo "Target package: ${LINEAGE_VERSION}.zip (key=${KEY_CERT_PAIR})"
+
           # Reserve 4 cores for kernel I/O & GitHub Runner heartbeat on 32-core box
           NPROC=$(nproc)
           BUILD_JOBS=$((NPROC > 8 ? NPROC - 4 : NPROC))
-          echo "Starting mka -j${BUILD_JOBS} bacon..."
+          echo "Starting mka -j${BUILD_JOBS} target-files-package otatools..."
 
-          if ! mka -j"${BUILD_JOBS}" bacon; then
+          if ! mka -j"${BUILD_JOBS}" target-files-package otatools; then
             echo "=== Disk usage at failure ==="
             df -h / /cache /dev/shm 2>/dev/null || true
             echo "=== Build failed — last 120 lines of out/error.log ==="
@@ -567,7 +600,40 @@ jobs:
             exit 1
           fi
 
-          echo "=== Disk usage after mka bacon ==="
+          # Locate unpacked target-files staging directory, drop unneeded target-files zip
+          # to keep / headroom high, and apply VNDK v33 vendor fix BEFORE regenerating
+          # vendor.img + vbmeta_vendor.img + vbmeta.img and signed OTA payload.bin.
+          set -e
+          rm -f "$OUT/obj/PACKAGING/target_files_intermediates"/*.zip
+          TF_DIR=$(find "$OUT/obj/PACKAGING/target_files_intermediates" -maxdepth 1 -mindepth 1 -type d -name '*target_files*' | head -n 1)
+          test -d "$TF_DIR/VENDOR"
+          echo "=== Applying VNDK v33 vendor post-process in $TF_DIR ==="
+          python3 "$ROM_DIR/device/infinix/X6525/tools/fix_vendor_vndk33.py" \
+            --target-files-dir "$TF_DIR" \
+            --top "$ROM_DIR"
+
+          echo "=== Rebuilding EROFS lz4hc vendor.img + AVB vbmeta_vendor/vbmeta ==="
+          PATH="$HOST_OUT/bin:$PATH" "$HOST_OUT/bin/add_img_to_target_files" -a -v "$TF_DIR"
+
+          # Sync rebuilt vendor & vbmeta images back to $OUT for Step 12 verification/staging
+          for img in vendor.img vbmeta_vendor.img vbmeta.img; do
+            if [ -s "$TF_DIR/IMAGES/$img" ]; then
+              cp -f "$TF_DIR/IMAGES/$img" "$OUT/$img"
+            fi
+          done
+
+          echo "=== Generating signed OTA package: ${LINEAGE_VERSION}.zip ==="
+          OTA_ZIP="$OUT/${LINEAGE_VERSION}.zip"
+          PATH="$HOST_OUT/bin:$PATH" "$HOST_OUT/bin/ota_from_target_files" \
+            --verbose \
+            --path "$HOST_OUT" \
+            --backup=true \
+            -k "$KEY_CERT_PAIR" \
+            "$TF_DIR" "$OTA_ZIP"
+          test -s "$OTA_ZIP"
+          (cd "$OUT" && sha256sum "${LINEAGE_VERSION}.zip") > "${OTA_ZIP}.sha256sum"
+
+          echo "=== Disk usage after OTA build ==="
           df -h / /cache /dev/shm 2>/dev/null || true
 
       - name: Package & verify outputs
@@ -577,44 +643,59 @@ jobs:
           set -euxo pipefail
           OUT="$ROM_DIR/out/target/product/X6525"
           STAGE="$WORK_TMP/release-stage"
-          rm -rf "$STAGE"
-          mkdir -p "$STAGE"
+          VERIFY_V="$WORK_TMP/verify-vendor"
+          rm -rf "$STAGE" "$VERIFY_V"
+          mkdir -p "$STAGE" "$VERIFY_V"
 
           ZIP_FILE=$(ls -1t "$OUT"/Lunaris-AOSP-X6525-*.zip | head -n 1)
           test -s "$ZIP_FILE"
           ZIP_BASE=$(basename "$ZIP_FILE")
 
-          # Verify /vendor/lib/modules compat symlink exists in built vendor tree
-          if [ ! -L "$OUT/vendor/lib/modules" ]; then
-            echo "ERROR: /vendor/lib/modules symlink missing in $OUT/vendor!" >&2
-            ls -la "$OUT/vendor/lib" >&2 || true
+          # Extract final rebuilt vendor.img and verify VNDK v33 + DT integrity directly
+          test -s "$OUT/vendor.img"
+          fsck.erofs --extract="$VERIFY_V" "$OUT/vendor.img"
+
+          # 1. Verify /vendor/lib/modules compat symlink exists in final vendor.img
+          if [ ! -L "$VERIFY_V/lib/modules" ]; then
+            echo "ERROR: /vendor/lib/modules symlink missing in final vendor.img!" >&2
+            ls -la "$VERIFY_V/lib" >&2 || true
             exit 1
           fi
-          ls -la "$OUT/vendor/lib/modules"
+          ls -la "$VERIFY_V/lib/modules"
 
-          # Verify A16 VNDK libs do not shadow /apex/com.android.vndk.v33/:
-          # - libapexsupport.so in /vendor/lib{,64}/ is a hard error.
-          # - libbase.so is logged as a loud WARNING (Soong currently installs it for
-          #   A16 vendor binaries such as wpa_supplicant; hard-failing would abort upload).
-          VNDK_HARD_SHADOW=()
-          VNDK_WARN_SHADOW=()
-          for dir in "$OUT/vendor/lib" "$OUT/vendor/lib64"; do
-            if [ -e "$dir/libapexsupport.so" ] || [ -L "$dir/libapexsupport.so" ]; then
-              VNDK_HARD_SHADOW+=("$dir/libapexsupport.so")
-            fi
-            if [ -e "$dir/libbase.so" ] || [ -L "$dir/libbase.so" ]; then
-              VNDK_WARN_SHADOW+=("$dir/libbase.so")
+          # 2. Verify ZERO shadowed A16 VNDK libs (libapexsupport.so & libbase.so) in final vendor.img
+          VNDK_SHADOW=()
+          for dir in "$VERIFY_V/lib" "$VERIFY_V/lib64"; do
+            for lib in libapexsupport.so libbase.so; do
+              if [ -e "$dir/$lib" ] || [ -L "$dir/$lib" ]; then
+                VNDK_SHADOW+=("$dir/$lib")
+              fi
+            done
+          done
+          if [ "${#VNDK_SHADOW[@]}" -gt 0 ]; then
+            echo "ERROR: A16 VNDK libs still shadow /apex/com.android.vndk.v33/ in final vendor.img:" >&2
+            printf '  %s\n' "${VNDK_SHADOW[@]}" >&2
+            exit 1
+          fi
+
+          # 3. Verify critical stock VNDK v33 Wi-Fi/Protobuf/Keystore libs are present in final vendor.img
+          for req in \
+            lib/libprotobuf-cpp-lite-3.9.1.so \
+            lib64/libprotobuf-cpp-lite-3.9.1.so \
+            lib64/android.hardware.wifi@1.6.so \
+            lib64/android.system.wifi.keystore@1.0.so \
+            lib64/libcppbor_external.so \
+            bin/hw/android.hardware.wifi@1.0-service-lazy \
+            etc/vintf/manifest/android.hardware.wifi@1.0-service.xml; do
+            if [ ! -f "$VERIFY_V/$req" ]; then
+              echo "ERROR: Missing required VNDK v33 asset in final vendor.img: $req" >&2
+              exit 1
             fi
           done
-          if [ "${#VNDK_WARN_SHADOW[@]}" -gt 0 ]; then
-            echo "WARNING: A16 libbase.so found in vendor tree (may shadow /apex/com.android.vndk.v33/):" >&2
-            printf '  WARNING: %s\n' "${VNDK_WARN_SHADOW[@]}" >&2
-          fi
-          if [ "${#VNDK_HARD_SHADOW[@]}" -gt 0 ]; then
-            echo "ERROR: A16 VNDK libs found in vendor tree shadowing /apex/com.android.vndk.v33/:" >&2
-            printf '  %s\n' "${VNDK_HARD_SHADOW[@]}" >&2
-            exit 1
-          fi
+
+          # 4. Verify DT-owned pulsecore-dt was NOT overwritten by stale V2 blobs
+          cmp -s "$ROM_DIR/device/infinix/X6525/rootdir/bin/pulsecore-dt" "$VERIFY_V/bin/pulsecore-dt"
+          rm -rf "$VERIFY_V"
 
           for img in boot.img dtbo.img vendor_boot.img vendor_dlkm.img; do
             if [ -s "$OUT/$img" ]; then
@@ -627,9 +708,12 @@ jobs:
           split -b 1800M -d "$ZIP_FILE" "$STAGE/${ZIP_BASE}.part"
           (cd "$STAGE" && sha256sum *.img "${ZIP_BASE}".part* > SHA256SUMS.txt)
 
-          TAG="v3.14-ci-$(date -u +%Y%m%d-%H%M)"
+          LUNARIS_VER=$(printf '%s' "$ZIP_BASE" | sed -nE 's/.*-([0-9]+\.[0-9]+)-.*/\1/p')
+          [ -n "$LUNARIS_VER" ] || LUNARIS_VER="3.15"
+          TAG="v${LUNARIS_VER}-ci-$(date -u +%Y%m%d-%H%M)"
           echo "STAGE=$STAGE" >> "$GITHUB_ENV"
           echo "ZIP_BASE=$ZIP_BASE" >> "$GITHUB_ENV"
+          echo "LUNARIS_VER=$LUNARIS_VER" >> "$GITHUB_ENV"
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
           ls -lh "$STAGE"
 
@@ -641,11 +725,12 @@ jobs:
         run: |
           set -euxo pipefail
           NOTES=$(cat <<EOF
-          Automated LunarisOS 3.14 (Android 16 QPR2) CI build for **Infinix Smart 8 (X6525)**.
+          Automated LunarisOS ${LUNARIS_VER} (Android 16 QPR2) CI build for **Infinix Smart 8 (X6525)**.
 
           - **Device Tree Commit:** \`${{ github.sha }}\` (\`lunaris-16.2\`)
           - **Variant:** \`${{ inputs.build_type }}\` | \`WITH_GMS=${{ inputs.with_gms }}\`
           - **Kernel Prebuilts:** \`${{ inputs.kernel_source }}\`
+          - **VNDK v33 Vendor Patch:** Applied in target-files before EROFS \`lz4hc\` & AVB rebuild
           - **ROM Zip:** \`${ZIP_BASE}\`
 
           ### Reassemble
@@ -659,6 +744,6 @@ jobs:
             -R "$DEVICE_REPO" \
             --draft \
             --target "${{ github.sha }}" \
-            --title "LunarisOS 3.14 CI — X6525 (${RELEASE_TAG})" \
+            --title "LunarisOS ${LUNARIS_VER} CI — X6525 (${RELEASE_TAG})" \
             --notes "$NOTES" \
             "$STAGE"/*
